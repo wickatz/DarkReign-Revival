@@ -65,11 +65,10 @@ freely, subject to the following restrictions:
 
 ---
 
-## Saira Condensed
+## Revival Square and Revival Heading
 
-- **Interface font:** Saira Condensed SemiBold, from [Google Fonts](https://github.com/google/fonts/tree/main/ofl/sairacondensed).
-  The font and its [SIL Open Font License 1.1](src/re/third_party/saira/OFL.txt) are in `src/re/third_party/saira/`.
-  `tools/generate_ui_font.py` turns it into `src/re/render/ui_font_data.inc`.
+- **Interface fonts:** drawn for this project by `tools/draw_ui_fonts.py`, under the
+  [SIL Open Font License 1.1](src/re/fonts/OFL.txt).
 
 ## stb_image
 

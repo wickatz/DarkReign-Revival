@@ -58,12 +58,14 @@ struct Art {
     std::vector<std::uint8_t> index, alpha; // alpha is empty for opaque art.
 };
 
-struct Glyph { int width{}, height{}, left{}, above{}; std::vector<std::uint8_t> alpha; };
+// core is alpha without the outline of the letter.
+struct Glyph { int width{}, height{}, left{}, above{}; std::vector<std::uint8_t> alpha, core; };
 
 // The sheet fonts shade their letters from top to bottom, and the in-game ones
-// draw a dark drop shadow. Both are read from the sheet itself.
+// draw a dark drop shadow. The headings have a darker rim instead. All are read
+// from the sheet itself.
 struct Shading {
-    int height{}, shadow{}, top{}, baseline{};
+    int height{}, shadow{}, rim{}, top{}, baseline{};
     std::array<std::uint8_t, 48> rows{};
     bool Usable() const { return baseline > top; }
 };
@@ -563,12 +565,14 @@ const std::vector<std::uint8_t>& font_atlas() {
     return atlas;
 }
 
-const Glyph& glyph(int code, double em_x, double em_y) {
-    const auto key = static_cast<std::uint64_t>(code) | static_cast<std::uint64_t>(em_x * 16 + 0.5) << 8 |
+enum Face { square, heading }; // In the order of tools/generate_ui_font.py.
+
+const Glyph& glyph(Face face, int code, double em_x, double em_y) {
+    const auto key = static_cast<std::uint64_t>(face) << 56 | static_cast<std::uint64_t>(code) | static_cast<std::uint64_t>(em_x * 16 + 0.5) << 8 |
                      static_cast<std::uint64_t>(em_y * 16 + 0.5) << 32;
     if (const auto found = state.glyphs.find(key); found != state.glyphs.end()) return found->second;
     if (state.glyphs.size() > 4096) state.glyphs.clear();
-    const auto& source = ui_font_glyphs[code - ui_font_first];
+    const auto& source = ui_font_glyphs[face][code - ui_font_first];
     const auto& atlas = font_atlas();
     Image image{source.width, ui_font_height, {}};
     for (int y = 0; y < ui_font_height; ++y)
@@ -583,8 +587,28 @@ const Glyph& glyph(int code, double em_x, double em_y) {
     image = resample(image, result.width, result.height);
     result.alpha.reserve(image.pixels.size());
     for (const auto& c : image.pixels) result.alpha.push_back(static_cast<std::uint8_t>(std::clamp(c.a + 0.5F, 0.0F, 255.0F)));
+    if (face == heading) {
+        // The rim is about half a pixel of the original letters, 14 pixels tall.
+        const int reach = std::max(1, static_cast<int>(std::lround(em_y * 0.70 / 14 * 0.45)));
+        result.core = result.alpha;
+        for (int y = 0; y < result.height; ++y) {
+            for (int x = 0; x < result.width; ++x) {
+                auto& least = result.core[static_cast<std::size_t>(y) * result.width + x];
+                for (int dy = -reach; dy <= reach; ++dy) {
+                    for (int dx = -reach; dx <= reach; ++dx) {
+                        if (dx * dx + dy * dy > reach * reach) continue;
+                        const int at_x = x + dx, at_y = y + dy;
+                        const bool inside = at_x >= 0 && at_y >= 0 && at_x < result.width && at_y < result.height;
+                        least = std::min(least, inside ? result.alpha[static_cast<std::size_t>(at_y) * result.width + at_x] : std::uint8_t{});
+                    }
+                }
+            }
+        }
+    }
     return state.glyphs.insert_or_assign(key, std::move(result)).first->second;
 }
+
+constexpr int heading_height = 20; // Taller sheets are headings.
 
 const Shading& shading(const SheetFont& font, bool shadowed) {
     const auto key = hd_art::Fingerprint(font.pixels, font.width, font.height) ^ static_cast<std::uint64_t>(shadowed);
@@ -614,6 +638,13 @@ const Shading& shading(const SheetFont& font, bool shadowed) {
     if (shadowed)
         for (int i = 1; i < 256; ++i)
             if (total[i] * 10 > sum && (!result.shadow || brightness(i) < brightness(result.shadow))) result.shadow = i;
+    if (!shadowed && font.height >= heading_height) {
+        std::vector<int> shades;
+        for (int i = 1; i < 256; ++i) shades.insert(shades.end(), total[i], i);
+        const auto at = shades.begin() + static_cast<std::ptrdiff_t>(shades.size() * 2 / 5);
+        std::nth_element(shades.begin(), at, shades.end(), [&](int a, int b) { return brightness(a) < brightness(b); });
+        result.rim = *at;
+    }
     int previous = 0;
     for (int y = 0; y < font.height; ++y) {
         int best = 0;
@@ -650,42 +681,46 @@ const Shading& shading(const SheetFont& font, bool shadowed) {
     return result;
 }
 
-constexpr double capital_height = 0.70; // Saira's capitals, in ems.
+constexpr double capital_height = 0.70; // In ems, the same in both faces.
 
-double text_width(const std::uint8_t* text, int length, double em) {
+double text_width(Face face, const std::uint8_t* text, int length, double em) {
     double width = 0;
     for (int i = 0; i < length; ++i)
-        if (text[i] >= ui_font_first) width += ui_font_glyphs[text[i] - ui_font_first].advance / 64.0 * em / ui_font_em;
+        if (text[i] >= ui_font_first) width += ui_font_glyphs[face][text[i] - ui_font_first].advance / 64.0 * em / ui_font_em;
     return width;
 }
 
 struct Run {
+    Face face;
     const std::uint8_t* text;
     int length;
     double left;
     int baseline;
-    double em, narrow, spacing;
+    double em, stretch, spacing;
     int drop; // Shadow offset in window pixels; none when zero.
+    int rim = 0; // Palette index of the outline; none when zero.
 };
 
 template<class Shade>
 void draw_text(const Rect& bounds, const Run& run, std::uint8_t shadow, const Shade& shade) {
-    for (int pass = run.drop ? 0 : 1; pass < 2; ++pass) {
-        const int offset = pass ? 0 : run.drop;
+    enum { drop, rim, fill };
+    for (const int pass : {drop, rim, fill}) {
+        if ((pass == drop && !run.drop) || (pass == rim && !run.rim)) continue;
+        const int offset = pass == drop ? run.drop : 0;
         double pen = run.left;
         for (int i = 0; i < run.length; ++i) {
             const int code = run.text[i];
             if (code < ui_font_first) continue;
-            const auto& shape = glyph(code, run.em * run.narrow, run.em);
+            const auto& shape = glyph(run.face, code, run.em * run.stretch, run.em);
             const int x = static_cast<int>(std::lround(pen)) + shape.left + offset, y = run.baseline - shape.above + offset;
             const auto area = intersect(bounds, {x, y, x + shape.width, y + shape.height});
             for (int row = area.top; row < area.bottom; ++row) {
-                const std::uint8_t color = pass ? shade(row) : shadow;
-                const auto* alpha = shape.alpha.data() + static_cast<std::size_t>(row - y) * shape.width;
+                const std::uint8_t color = pass == fill ? shade(row) : pass == rim ? static_cast<std::uint8_t>(run.rim) : shadow;
+                const auto* alpha = (pass == fill && run.rim ? shape.core : shape.alpha).data() + static_cast<std::size_t>(row - y) * shape.width;
                 auto* out = pixel(area.left, row);
                 for (int column = area.left; column < area.right; ++column) blend(*out++, color, alpha[column - x]);
             }
-            pen += text_width(run.text + i, 1, run.em) * run.narrow + run.spacing;
+            pen += text_width(run.face, run.text + i, 1, run.em) * run.stretch + run.spacing;
         }
     }
 }
@@ -1029,19 +1064,22 @@ bool Text(const Clip* clip, int x, int y, const char* string, int length, int wi
     const double scale = view.text_scale;
     const double em = (style.baseline - style.top) / capital_height * scale;
     const auto* text = reinterpret_cast<const std::uint8_t*>(string);
-    const double natural = text_width(text, length, em);
-    // Fill the width the game reserved: open the spacing a little, or narrow the letters.
+    const Face face = font.height >= heading_height ? heading : square;
+    const double natural = text_width(face, text, length, em);
+    // Fill the width the game reserved: the sheets of one style differ a little
+    // in width, so stretch or narrow the letters, then open the spacing.
     const double available = width * scale * (view.scale_x / view.scale_y);
-    const double narrow = natural > available ? available / natural : 1.0;
-    const double spacing = narrow < 1.0 ? 0.0 : std::min((available - natural) / std::max(1, length), 0.6 * scale);
+    const double stretch = natural > 0 ? std::min(available / natural, 1.12) : 1.0;
+    const double spacing = std::clamp((available - natural * stretch) / std::max(1, length), 0.0, 0.6 * scale);
     // Labels on the battlefield may be larger than its zoom; grow them up and out.
     const double grow_x = width * (scale - view.scale_x) / 2, grow_y = style.baseline * (scale - view.scale_y);
     const double left = &view == &state.map_view ? view.X(x) - grow_x : view.X(x);
     const double top = &view == &state.map_view ? view.Y(y) - grow_y : view.Y(y);
     const int baseline = static_cast<int>(std::lround(top + style.baseline * scale));
     const int drop = shadowed ? std::max(1, static_cast<int>(std::lround(scale * 0.75))) : 0;
-
-    draw_text(bounds, {text, length, left, baseline, em, narrow, spacing, drop}, shade(style.shadow), [&](int row) {
+    // Too small a letter would be all rim.
+    const int rim = style.rim && scale >= 1.5 ? shade(style.rim) : 0;
+    draw_text(bounds, {face, text, length, left, baseline, em, stretch, spacing, drop, rim}, shade(style.shadow), [&](int row) {
         return shade(style.rows[std::clamp(static_cast<int>((row + 0.5 - top) / scale), 0, style.height - 1)]);
     });
     return true;
@@ -1053,11 +1091,11 @@ void Label(int x, int y, int width, int height, const char* string, const std::u
     const auto area = view.Area(x, y, width, height);
     const auto* text = reinterpret_cast<const std::uint8_t*>(string);
     const int length = static_cast<int>(std::strlen(string));
-    const double em = (area.bottom - area.top) / capital_height, natural = text_width(text, length, em);
-    const double available = area.right - area.left, narrow = std::min(1.0, available / natural);
-    const double spacing = length > 1 ? std::max(0.0, available - natural) / (length - 1) : 0;
+    const double em = (area.bottom - area.top) / capital_height, natural = text_width(heading, text, length, em);
+    const double available = area.right - area.left, stretch = std::min(1.25, available / natural);
+    const double spacing = length > 1 ? std::max(0.0, available - natural * stretch) / (length - 1) : 0;
     const int drop = std::max(1, static_cast<int>(std::lround(view.scale_y * 0.75)));
-    draw_text(view.bounds, {text, length, static_cast<double>(area.left), area.bottom, em, narrow, spacing, drop},
+    draw_text(view.bounds, {heading, text, length, static_cast<double>(area.left), area.bottom, em, stretch, spacing, drop},
               static_cast<std::uint8_t>(shade), [&](int row) {
         return rows[std::clamp(static_cast<int>((row + 0.5 - area.top) / view.scale_y), 0, height - 1)];
     });
