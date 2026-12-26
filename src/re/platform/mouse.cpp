@@ -340,8 +340,8 @@ void Mouse_HandleMotion(int dx, int dy) {
     {
         if (ui_canvas::Active()) {
             // The interface frame is smaller than the window: carry part pixels over.
-            motion_x += static_cast<double>(dx) * Video_OffScreenXSize() / ui_canvas::Width();
-            motion_y += static_cast<double>(dy) * Video_OffScreenYSize() / ui_canvas::Height();
+            motion_x += dx / ui_canvas::ScaleX();
+            motion_y += dy / ui_canvas::ScaleY();
             dx = static_cast<int>(std::floor(motion_x));
             dy = static_cast<int>(std::floor(motion_y));
             motion_x -= dx;

@@ -1,5 +1,6 @@
 #include "render/video.h"
 #include "render/ui_canvas.h"
+#include "render/backbuf.h"
 #include "render/video_display.h"
 #ifdef DARKREIGN_PORTMASTER
 #include "platform/handheld_input.h"
@@ -110,6 +111,7 @@ struct SdlState {
     std::optional<PadPoint> uncaptured_handheld_pointer;
 #endif
     video_gl::Viewport viewport{};
+    video_gl::Viewport pointer_area{};
     int drawable_width = 0;
     int drawable_height = 0;
     int client_width = 0;
@@ -129,6 +131,7 @@ struct SdlState {
     int canvas_height = 0;
     int canvas_map_scale = 1;
     bool canvas_smooth = false;
+    bool menu_mode = false;
     double cursor_fraction_x = 0;
     double cursor_fraction_y = 0;
     sdl_video::ScalingFilter scaling_filter = sdl_video::ScalingFilter::Off;
@@ -468,6 +471,8 @@ bool update_window_rect_locked() {
         ? video_gl::Viewport{0, 0, drawable_w, drawable_h}
         : video_gl::FitViewport(frame_w, frame_h, drawable_w, drawable_h);
 #endif
+    // Menus fill the window, but their layout sits in the middle of it.
+    const auto pointer_area = ui_canvas::Menu() ? video_gl::FitViewport(frame_w, frame_h, drawable_w, drawable_h) : viewport;
     if (!viewport.w || !viewport.h) return false;
     if (g_sdl.drawable_width != drawable_w || g_sdl.drawable_height != drawable_h) {
         if (g_sdl.presenter.HasFrame()) g_sdl.present_dirty = true;
@@ -477,11 +482,12 @@ bool update_window_rect_locked() {
     g_sdl.client_width = client.right;
     g_sdl.client_height = client.bottom;
     g_sdl.viewport = viewport;
+    g_sdl.pointer_area = pointer_area;
 
     if (!Video_MouseCaptureEnabled()) {
         // The uncaptured desktop cursor is projected onto the game frame.
         const auto map = [&](int x, int y) {
-            return video_gl::LogicalToClient(viewport, x, y, frame_w, frame_h,
+            return video_gl::LogicalToClient(pointer_area, x, y, frame_w, frame_h,
                                              drawable_w, drawable_h, client.right, client.bottom);
         };
         const auto start = map(0, 0);
@@ -541,7 +547,7 @@ void recapture_mouse() {
     const bool have_position = g_sdl.presenter.HasFrame() && update_window_rect_locked() &&
                                cursor_position(&point) && to_client(&point);
     if (have_position) {
-        const auto& viewport = g_sdl.viewport;
+        const auto& viewport = g_sdl.pointer_area;
         const int dx = MulDiv(point.x, g_sdl.drawable_width, g_sdl.client_width) - viewport.x;
         const int dy = MulDiv(point.y, g_sdl.drawable_height, g_sdl.client_height) -
                        (g_sdl.drawable_height - viewport.y - viewport.h);
@@ -1827,6 +1833,25 @@ void Video_SetDynamicGameplayMode(bool enabled) {
     }
 }
 
+void Video_SetMenuMode(bool enabled) {
+    if (!is_main_thread()) return;
+    {
+        std::lock_guard<std::mutex> lock(g_sdl.mutex);
+        g_sdl.menu_mode = enabled;
+        if (!g_sdl.window || !initialized() || g_sdl.dynamic_gameplay_mode) return;
+    }
+    if (Video_ResizeFrame(640, 480)) Backbuf_SyncToVideo();
+}
+
+bool Video_FitMenuToWindow() {
+    if (!is_main_thread() || !ui_canvas::Menu()) return false;
+    const auto size = [] { return std::pair(g_sdl.canvas_width, g_sdl.canvas_height); };
+    const auto before = size();
+    if (!Video_ResizeFrame(640, 480)) return false;
+    Backbuf_SyncToVideo();
+    return size() != before;
+}
+
 bool Video_DynamicGameplayMode() noexcept {
     std::lock_guard<std::mutex> lock(g_sdl.mutex);
     return g_sdl.dynamic_gameplay_mode;
@@ -1852,11 +1877,12 @@ bool Video_ResizeFrame(int w, int h) {
     w = (std::max)(640, w);
     h = (std::max)(480, h);
     int canvas_w{}, canvas_h{};
-    if (g_sdl.dynamic_gameplay_mode) {
+    const bool menu = !g_sdl.dynamic_gameplay_mode && g_sdl.menu_mode && w == 640 && h == 480;
+    if (g_sdl.dynamic_gameplay_mode || menu) {
         SDL_GL_GetDrawableSize(g_sdl.window, &canvas_w, &canvas_h);
         if (!canvas_supported(canvas_w, canvas_h)) canvas_w = canvas_h = 0;
     }
-    if (canvas_w ? g_sdl.canvas_width && !gameplay_frame_stale(w, h, canvas_w, canvas_h)
+    if (canvas_w ? g_sdl.canvas_width && ui_canvas::Menu() == menu && !gameplay_frame_stale(w, h, canvas_w, canvas_h)
                  : !g_sdl.canvas_width && w == g_sdl.frame_width && h == g_sdl.frame_height) return true;
     const int out_w = canvas_w ? canvas_w : w, out_h = canvas_w ? canvas_h : h;
 
@@ -1890,7 +1916,8 @@ bool Video_ResizeFrame(int w, int h) {
     if (!allocate_output_texture(out_w, out_h, g_sdl.scaling_filter, error)) return false;
     const bool smooth = g_sdl.scaling_filter != ScalingFilter::Off;
     ui_canvas::Disable();
-    if (canvas_w && !ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth)) return false;
+    if (canvas_w && !(menu ? ui_canvas::ConfigureMenu(canvas_w, canvas_h)
+                           : ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth))) return false;
     g_sdl.canvas_width = canvas_w;
     g_sdl.canvas_height = canvas_h;
     g_sdl.canvas_map_scale = g_sdl.display_scale;

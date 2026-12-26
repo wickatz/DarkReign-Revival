@@ -1,4 +1,5 @@
 #include "menus/mm_instant_edit.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -48,9 +49,9 @@ int subtract(int a, int b) {
 }
 
 template<class Function, class Object>
-Function virtual_slot(Object* object, unsigned offset) {
+method_table::Method<Function> virtual_slot(Object* object, unsigned offset) {
     const auto* table = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Function>(table[offset / 4]);
+    return method_table::Get<Function>(table[offset / 4]);
 }
 
 char* edit_buffer() { return desktop_edit_buffer; }
@@ -367,7 +368,7 @@ void init_edit(Edit*, void*) {} // Exactly RET at 005AE850.
 
 template<class Function>
 std::uintptr_t address(Function function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 using EditTable = std::array<std::uintptr_t, 17>;

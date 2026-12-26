@@ -1,4 +1,5 @@
 #include "menus/mm_instant_button.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include <cstdio>
@@ -32,12 +33,12 @@ inline auto& button_pressed_y() noexcept { return menu_button_scratch.press_offs
 
 template<class Fn>
 std::uintptr_t address(Fn fn) {
-    return reinterpret_cast<std::uintptr_t>(fn);
+    return method_table::Address(fn);
 }
 
 template<class Fn>
-Fn slot(const TIButton* button, std::size_t byte_offset) {
-    return reinterpret_cast<Fn>(button->vtable[byte_offset / 4]);
+method_table::Method<Fn> slot(const TIButton* button, std::size_t byte_offset) {
+    return method_table::Get<Fn>(button->vtable[byte_offset / 4]);
 }
 
 
@@ -281,7 +282,7 @@ void UpdateTIButtonInc(TIButton* button, void*, int event, mm_instant_ui::Mouse*
         using Notify = void (*)(mm_instant_ui::Object*, void*, mm_instant_ui::Object*, int,
                                           mm_instant_ui::Mouse*);
         const auto* table = *reinterpret_cast<const std::uintptr_t* const*>(listener);
-        reinterpret_cast<Notify>(table[0x1C / 4])(listener, nullptr, object, 0xC, mouse);
+        method_table::Get<Notify>(table[0x1C / 4])(listener, nullptr, object, 0xC, mouse);
     }
     if (button->event) button->event(object, 0xC, mouse);
 }
@@ -315,7 +316,7 @@ int LoadTIButton(NativeRect* rect, void*, ConfigTree* config, const char* key) {
     using Load = int (*)(Bitmap*, void*, ConfigTree*, const char*);
     for (unsigned i = 0; i < 4; ++i) {
         auto& bitmap = button->bitmaps[i];
-        reinterpret_cast<Load>(bitmap.rect.vtable[0])(&bitmap, nullptr, config, names[i]);
+        method_table::Get<Load>(bitmap.rect.vtable[0])(&bitmap, nullptr, config, names[i]);
         ConfigPop(config, nullptr);
     }
     return 1;
@@ -328,7 +329,7 @@ int SaveTIButton(NativeRect* rect, void*, ConfigTree* config, const char* key) {
     using Save = int (*)(const Bitmap*, void*, ConfigTree*, const char*);
     for (unsigned i = 0; i < 4; ++i) {
         const auto& bitmap = button->bitmaps[i];
-        reinterpret_cast<Save>(bitmap.rect.vtable[1])(&bitmap, nullptr, config, names[i]);
+        method_table::Get<Save>(bitmap.rect.vtable[1])(&bitmap, nullptr, config, names[i]);
         ConfigPop(config, nullptr);
     }
     return 1;
@@ -374,7 +375,7 @@ void DrawTIButton(TIButton* button, void*, const NativeRect* clip) {
 void InitTIButton(TIButton* button, void*) {
     using Init = void (*)(Bitmap*, void*);
     for (auto& bitmap : button->bitmaps) {
-        reinterpret_cast<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
+        method_table::Get<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
     }
 }
 

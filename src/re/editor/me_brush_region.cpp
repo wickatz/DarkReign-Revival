@@ -1,4 +1,5 @@
 #include "editor/me_brush_region.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
@@ -27,7 +28,7 @@ using namespace mm_instant;
 using mm_instant_ui::Object;
 
 template<class T> T* allocate(std::size_t size) { return static_cast<T*>(AllocateObject(size)); }
-template<class Fn> std::uintptr_t address(Fn fn) { return reinterpret_cast<std::uintptr_t>(fn); }
+template<class Fn> std::uintptr_t address(Fn fn) { return method_table::Address(fn); }
 template<class... Args> void no_action(void*, void*, Args...) {}
 template<class... Args> int no_hit(void*, void*, Args...) { return 0; }
 int one(void*, void*) { return 1; }
@@ -144,8 +145,8 @@ Layer* make_slider() {
     static const auto table = [slider] {
         std::array<std::uintptr_t, 18> entries;
         std::copy_n(slider->vtable - 2, entries.size(), entries.begin());
-        entries[2] = reinterpret_cast<std::uintptr_t>(DeleteTISlider);
-        entries[10] = reinterpret_cast<std::uintptr_t>(DrawTISlider);
+        entries[2] = method_table::Address(DeleteTISlider);
+        entries[10] = method_table::Address(DrawTISlider);
         return entries;
     }();
     slider->vtable = table.data() + 2;

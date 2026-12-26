@@ -1,4 +1,5 @@
 #include "menus/mm_asvr.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -39,7 +40,7 @@ void row_select(ServerRow*, void*, const NativePoint*, int) {}
 const char* row_tip(ServerRow*, void*) { return original_data::str_005FE548; }
 int row_less(ServerRow*, void*, ServerRow*) { return 0; }
 
-template<class F> std::uintptr_t address(F fn) { return reinterpret_cast<std::uintptr_t>(fn); }
+template<class F> std::uintptr_t address(F fn) { return method_table::Address(fn); }
 
 int ping(const NET_SERVER_INFO* server) {
     return ::dk::NET_SERVER_ping(server);

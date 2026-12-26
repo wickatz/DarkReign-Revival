@@ -1,4 +1,5 @@
 #include "menus/mm_instant_minimap.h"
+#include "core/method_table.h"
 #include <bit>
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
@@ -50,7 +51,7 @@ inline auto& resource_colors() noexcept {
 
 
 template<class Fn>
-std::uintptr_t address(Fn fn) { return reinterpret_cast<std::uintptr_t>(fn); }
+std::uintptr_t address(Fn fn) { return method_table::Address(fn); }
 
 auto& vtable(Layer* layer) { return layer->vtable; }
 auto& bounds(Layer* layer) { return layer->rect; }
@@ -59,13 +60,13 @@ auto& minimap(Layer* layer) { return *reinterpret_cast<ChatMinimap*>(layer); }
 void init_minimap(Layer* layer, void*) {
     auto& bitmap = minimap(layer).bitmap;
     using Init = void (*)(Bitmap*, void*);
-    reinterpret_cast<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
+    method_table::Get<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
 }
 
 void redraw(Layer* layer) {
     if (mm_instant_ui::object_is_hidden(reinterpret_cast<Object*>(layer), nullptr)) return;
     using Draw = decltype(&DrawChatMinimap);
-    reinterpret_cast<Draw>(vtable(layer)[0x20 / 4])(layer, nullptr, nullptr);
+    method_table::Get<Draw>(vtable(layer)[0x20 / 4])(layer, nullptr, nullptr);
 }
 
 void set_bitmap(Layer* layer, void*, const Bitmap* bitmap) {
@@ -161,7 +162,7 @@ void queue_ai_only_message() {
     auto* entry = ConstructChatMessage(AllocateObject(chat_message_size), nullptr, message_font(), &remap, &message, 0);
     auto* list = message_list();
     using Append = void (*)(void*, void*, void*);
-    reinterpret_cast<Append>(list->vtable[0x4C / 4])(list, nullptr, entry);
+    method_table::Get<Append>(list->vtable[0x4C / 4])(list, nullptr, entry);
     DestroyString(&message);
 }
 
@@ -240,7 +241,7 @@ void DrawChatMinimap(Layer* layer, void*, const NativeRect*) {
         }
     }
     if (members.markers < 1 || members.markers > 3) return;
-    const auto draw_start = reinterpret_cast<decltype(&DrawChatMinimapStart)>(vtable(layer)[0x48 / 4]);
+    const auto draw_start = method_table::Get<decltype(&DrawChatMinimapStart)>(vtable(layer)[0x48 / 4]);
     for (int start = 0; start < 8; ++start) {
         const auto& place = map.places[start];
         if (!has_start(place)) continue;
@@ -314,7 +315,7 @@ void SetChatMinimapScenario(Layer* layer, void*, const Bitmap* bitmap) {
     auto& members = minimap(layer);
     members.show_bitmap = 0;
     using SetBitmap = void (*)(Layer*, void*, const Bitmap*);
-    reinterpret_cast<SetBitmap>(vtable(layer)[0x3C / 4])(layer, nullptr, bitmap);
+    method_table::Get<SetBitmap>(vtable(layer)[0x3C / 4])(layer, nullptr, bitmap);
     members.center_x = (bounds(layer).coordinates.width - bitmap->rect.coordinates.width) / 2;
     members.center_y = (bounds(layer).coordinates.height - bitmap->rect.coordinates.height) / 2;
 }

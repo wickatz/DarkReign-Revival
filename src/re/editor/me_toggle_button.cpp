@@ -1,4 +1,5 @@
 #include "editor/me_toggle_button.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include <cstdio>
@@ -73,12 +74,12 @@ const ButtonVtable& tick_table(TIButton* button) {
     // 005B3728 (IRect), 005B3730 (primary).
     static const auto table = [button] {
         auto result = inherited_table(button);
-        result[2] = reinterpret_cast<std::uintptr_t>(DeleteTIButtonTick);
-        result[3] = reinterpret_cast<std::uintptr_t>(UpdateTIButtonTick);
-        result[10] = reinterpret_cast<std::uintptr_t>(DrawTIButtonTick);
-        result[11] = reinterpret_cast<std::uintptr_t>(InitTIButtonTick);
-        result[12] = reinterpret_cast<std::uintptr_t>(StatTIButtonTick);
-        result[15] = reinterpret_cast<std::uintptr_t>(LoadTIButtonTickLanguage);
+        result[2] = method_table::Address(DeleteTIButtonTick);
+        result[3] = method_table::Address(UpdateTIButtonTick);
+        result[10] = method_table::Address(DrawTIButtonTick);
+        result[11] = method_table::Address(InitTIButtonTick);
+        result[12] = method_table::Address(StatTIButtonTick);
+        result[15] = method_table::Address(LoadTIButtonTickLanguage);
         return result;
     }();
     return table;
@@ -88,10 +89,10 @@ const ButtonVtable& toggle_table(TIButton* button) {
     // 005B3770 (IRect), 005B3778 (primary).
     static const auto table = [button] {
         auto result = inherited_table(button);
-        result[2] = reinterpret_cast<std::uintptr_t>(DeleteTIButtonToggle);
-        result[3] = reinterpret_cast<std::uintptr_t>(UpdateTIButtonToggle);
-        result[10] = reinterpret_cast<std::uintptr_t>(DrawTIButtonToggle);
-        result[15] = reinterpret_cast<std::uintptr_t>(LoadTIButtonToggleLanguage);
+        result[2] = method_table::Address(DeleteTIButtonToggle);
+        result[3] = method_table::Address(UpdateTIButtonToggle);
+        result[10] = method_table::Address(DrawTIButtonToggle);
+        result[15] = method_table::Address(LoadTIButtonToggleLanguage);
         return result;
     }();
     return table;
@@ -256,8 +257,8 @@ void UpdateTIButtonTick(TIButton* button, void*, int event, mm_instant_ui::Mouse
 void InitTIButtonTick(TIButton* button, void*) {
     auto& tick = tick_fields(button);
     using Init = void (*)(Bitmap*, void*);
-    reinterpret_cast<Init>(tick.normal_mark.rect.vtable[2])(&tick.normal_mark, nullptr);
-    reinterpret_cast<Init>(tick.focus_mark.rect.vtable[2])(&tick.focus_mark, nullptr);
+    method_table::Get<Init>(tick.normal_mark.rect.vtable[2])(&tick.normal_mark, nullptr);
+    method_table::Get<Init>(tick.focus_mark.rect.vtable[2])(&tick.focus_mark, nullptr);
     InitTIButton(button, nullptr);
 }
 
@@ -307,7 +308,7 @@ void UpdateTIButtonToggle(TIButton* button, void*, int event, mm_instant_ui::Mou
     const auto& binding = toggle_fields(button).binding;
     *binding.value = *binding.value == binding.released ? binding.pressed : binding.released;
     const auto* vtable = button->vtable;
-    reinterpret_cast<decltype(&DrawTIButton)>(vtable[0x20 / 4])(button, nullptr, nullptr);
+    method_table::Get<decltype(&DrawTIButton)>(vtable[0x20 / 4])(button, nullptr, nullptr);
     notify_change(button, mouse);
 }
 

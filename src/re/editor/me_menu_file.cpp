@@ -1,4 +1,5 @@
 #include "editor/me_menu_file.h"
+#include "core/method_table.h"
 #include "core/dk_data.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -74,7 +75,7 @@ char* selected_file_buffer{};
 template<class Result = void, class... Args>
 Result dispatch(void* object, unsigned slot, Args... args) {
     using Method = Result (*)(void*, void*, Args...);
-    return reinterpret_cast<Method>((*static_cast<const std::uintptr_t* const*>(object))[slot / 4])(
+    return method_table::Get<Method>((*static_cast<const std::uintptr_t* const*>(object))[slot / 4])(
         object, nullptr, args...);
 }
 

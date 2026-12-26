@@ -1,4 +1,5 @@
 #include "menus/mm_instant_poll.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
 #include "menus/mm_instant_scenario.h"
@@ -61,8 +62,8 @@ inline int& log_line() noexcept { return ::dk::g_trace_line; }
 
 
 template<class Fn, class Object>
-Fn method(Object* object, unsigned offset) {
-    return reinterpret_cast<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
+method_table::Method<Fn> method(Object* object, unsigned offset) {
+    return method_table::Get<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
 }
 
 constexpr int seat_count = 8;

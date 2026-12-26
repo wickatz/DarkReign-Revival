@@ -315,8 +315,9 @@ void apply_settings() {
 int closest_color(int red, int green, int blue) {
     int best = 0, best_distance = 3 * 256 * 256;
     for (int i = 0; i < 256; ++i) {
-        const auto color = saved_video_palette[i];
-        const int r = red - color.red, g = green - color.green, b = blue - color.blue;
+        std::uint8_t color[3];
+        redwinPaletteColor(i, color);
+        const int r = red - color[0], g = green - color[1], b = blue - color[2];
         const int distance = r * r + g * g + b * b;
         if (distance < best_distance) {
             best_distance = distance;

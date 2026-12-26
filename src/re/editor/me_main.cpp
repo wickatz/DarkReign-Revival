@@ -1,4 +1,5 @@
 #include "editor/me_main.h"
+#include "core/method_table.h"
 #include "editor/me.h"
 
 #include "core/dk_globals.h"
@@ -11,9 +12,9 @@ using DesktopMethod = void (*)(void*, void*);
 using DesktopRun = int (*)(void*, void*);
 
 template<class Method>
-Method desktop_method(void* desktop, std::size_t offset) {
+method_table::Method<Method> desktop_method(void* desktop, std::size_t offset) {
     const auto* table = *static_cast<const std::uintptr_t**>(desktop);
-    return reinterpret_cast<Method>(table[offset / 4]);
+    return method_table::Get<Method>(table[offset / 4]);
 }
 
 

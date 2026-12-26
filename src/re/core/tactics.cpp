@@ -1463,6 +1463,7 @@ int Tactics_Main(int, char**) {
             single_player() = 1;
             if (!skip_shell()) {
                 Tactics_RefreshBeforeMenu();
+                Video_SetMenuMode(true);
                 ::dk::shellRun();
             } else {
                 current_video_state() = 6;
@@ -1472,6 +1473,7 @@ int Tactics_Main(int, char**) {
         case 1:
             single_player() = 0;
             Tactics_RefreshBeforeMenu();
+            Video_SetMenuMode(true);
             ::dk::Mm_InstantAction_Main();
             Tactics_ScreenUpdate();
             if (!current_video_state() && !Tactics_WindowCloseRequested()) ::dk::shellReset();
@@ -1494,6 +1496,7 @@ int Tactics_Main(int, char**) {
             single_player() = 1;
             Tactics_EnforceCD();
             Tactics_RefreshBeforeMenu();
+            Video_SetMenuMode(false);
             Tactics_InitCommonGameSystems();
             ::dk::Me_Main(); // Reconstructed Me_Main in standalone.
             Tactics_ScreenUpdate();

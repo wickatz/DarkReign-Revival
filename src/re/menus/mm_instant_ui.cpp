@@ -1,4 +1,5 @@
 #include "menus/mm_instant_ui.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_data.h"
@@ -42,8 +43,8 @@ auto& box_state(Object* object) { return *reinterpret_cast<mm_instant::ScrollBox
 const MeMouse& mouse_state(const Mouse* mouse) { return *reinterpret_cast<const MeMouse*>(mouse); }
 auto& row_state(Object* object) { return *reinterpret_cast<mm_instant::ScrollItem*>(object); }
 
-template<class Fn> Fn method(const std::uintptr_t* table, std::size_t slot) {
-    return reinterpret_cast<Fn>(table[slot / 4]);
+template<class Fn> method_table::Method<Fn> method(const std::uintptr_t* table, std::size_t slot) {
+    return method_table::Get<Fn>(table[slot / 4]);
 }
 
 template<class... Args> void invoke_at(const std::uintptr_t* table, void* object, std::size_t slot, Args... args) {

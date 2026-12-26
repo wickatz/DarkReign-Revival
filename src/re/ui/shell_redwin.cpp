@@ -19,10 +19,12 @@
 #include "ui/shell_chunks.h"
 #include "core/tactics.h"
 #include "core/tlog.h"
+#include "render/ui_canvas.h"
 #include "render/video.h"
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace dk {
 
@@ -143,6 +145,25 @@ void draw_font_bitmap(ShellFont& font, int x, int y, const char* text, const GRA
     TILE_BITMAP source{font.pixels, 0, font.width, font.height};
     auto* dest = Backbuf_GetBackbuffer();
     int dx = 0;
+    // Real letters on the full-resolution canvas, the sheet's on the frame.
+    bool mirrored = ui_canvas::Mirrors(dest);
+    if (mirrored) {
+        const ui_canvas::SheetFont sheet(font);
+        for (const auto* p = text; *p && mirrored;) {
+            const auto length = static_cast<int>(std::strcspn(p, "\t"));
+            int width = 0;
+            for (int i = 0; i < length; ++i) width += font.widths[static_cast<unsigned char>(p[i])];
+            mirrored = !length || ui_canvas::Text(clip, x + dx, y, p, length, width, sheet, false, nullptr);
+            dx += width;
+            p += length;
+            if (*p) {
+                dx = dx - dx % 60 + 60;
+                ++p;
+            }
+        }
+        dx = 0;
+    }
+    const auto pause = mirrored ? std::make_unique<ui_canvas::Suspend>() : nullptr;
     for (const auto* p = reinterpret_cast<const unsigned char*>(text); *p; ++p) {
         if (*p == '\t') {
             dx = dx - dx % 60 + 60;
@@ -163,12 +184,17 @@ void redwinPaletteSet(const void* rgb, int first, int count) {
             palette()[i][3] = 0;
         }
     }
+    ui_canvas::SetPalette(palette()[0], 4);
     fade() = std::clamp(fade(), 0, 256);
     PaletteEntry colors[256]{};
     for (int i = 0; i < 256; ++i)
         for (int channel = 0; channel < 3; ++channel)
             colors[i][channel] = static_cast<std::uint8_t>(palette()[i][channel] * fade() >> 8);
     Video_SetPalette(colors, 0, 256);
+}
+
+void redwinPaletteColor(int index, std::uint8_t (&rgb)[3]) {
+    std::memcpy(rgb, palette()[index], 3);
 }
 
 void redwinPaletteUpdate() {
@@ -1005,6 +1031,7 @@ int redwinDialogRun(REDWIN_WINDOW* w) {
 #endif
         Graph_PageUpdate();
         redwinPaletteUpdate();
+        Video_FitMenuToWindow();
     } while (!w->data && !Tactics_WindowCloseRequested());
 #ifdef DARKREIGN_PORTMASTER
     Handheld_SetFocusCallbacks(previous_callbacks);

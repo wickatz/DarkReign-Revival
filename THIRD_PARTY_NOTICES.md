@@ -71,10 +71,17 @@ freely, subject to the following restrictions:
   The font and its [SIL Open Font License 1.1](src/re/third_party/saira/OFL.txt) are in `src/re/third_party/saira/`.
   `tools/generate_ui_font.py` turns it into `src/re/render/ui_font_data.inc`.
 
+## stb_image
+
+- **JPEG reading:** [stb_image](https://github.com/nothings/stb) by Sean Barrett, MIT License or public domain.
+  The license is at the end of `src/re/third_party/stb/stb_image.h`.
+
 ---
 
 ## External Build & Runtime Dependencies (Fetched Locally, Not Bundled)
 
+- **Real-ESRGAN network weights** (downloaded by the user for
+  `tools/upscale_menu_art.py`) — BSD-3-Clause License. Copyright (c) 2021, Xintao Wang.
 - **Microsoft Detours 4.0.1** (fetched by `tools/project.py` for the comparison
   harness) — MIT License. Copyright (c) Microsoft Corporation.
 - **SDL2 (`release-2.32.10`)** (fetched by `tools/project.py` and statically

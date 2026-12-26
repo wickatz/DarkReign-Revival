@@ -1,4 +1,5 @@
 #include "editor/me_brush_object.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "sim/buildid.h"
@@ -224,7 +225,7 @@ const NodeTable& BaseNodeTable() {
     // operation retain their distinct argument counts for x86 callers.
     static const auto table = [] {
         NodeTable result;
-        result.fill(reinterpret_cast<std::uintptr_t>(empty_node_operation<>));
+        result.fill(method_table::Address(empty_node_operation<>));
         assign(result, 0, delete_base_node);
         for (unsigned offset : {4U, 0x1CU, 0x40U, 0x44U, 0x48U, 0x4CU, 0x5CU}) {
             assign(result, offset, node_false);

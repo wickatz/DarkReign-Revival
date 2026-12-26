@@ -1,4 +1,5 @@
 #include "menus/mm_instant_entry.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -38,13 +39,13 @@ inline unsigned& latin_font() noexcept { return reinterpret_cast<unsigned&>(::dk
 
 template<class Fn>
 std::uintptr_t address(Fn function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 template<class... Args>
 void call_slot(void* object, std::size_t offset, Args... args) {
     using Method = void (*)(void*, void*, Args...);
-    reinterpret_cast<Method>((*static_cast<const std::uintptr_t* const*>(object))[offset / 4])(object, nullptr, args...);
+    method_table::Get<Method>((*static_cast<const std::uintptr_t* const*>(object))[offset / 4])(object, nullptr, args...);
 }
 
 

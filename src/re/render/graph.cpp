@@ -279,6 +279,7 @@ void Graph_PaletteSet(const std::uint8_t* colors, int first, int count) {
         }
         expanded[3] = 0;
     }
+    if (first == 0 && count == 256) ui_canvas::SetPalette(expanded_palette()[0], 4);
     Video_SetPalette(expanded_palette(), first, count);
 }
 

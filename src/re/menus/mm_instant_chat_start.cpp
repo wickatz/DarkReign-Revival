@@ -1,4 +1,5 @@
 #include "menus/mm_instant_chat_start.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -56,7 +57,7 @@ inline auto& map_bitmap() noexcept { return ::dk::mm_instant::active_menu.map_bi
 template<class... Args>
 void call_slot(void* object, std::size_t offset, Args... args) {
     using Method = void (*)(void*, void*, Args...);
-    reinterpret_cast<Method>((*static_cast<const std::uintptr_t* const*>(object))[offset / 4])(object, nullptr, args...);
+    method_table::Get<Method>((*static_cast<const std::uintptr_t* const*>(object))[offset / 4])(object, nullptr, args...);
 }
 
 
@@ -926,7 +927,7 @@ void InitializeChatTerrains() {
             upper(name);
             auto* entry = static_cast<TerrainNode*>(AllocateObject(sizeof(TerrainNode)));
             const auto id = CRC32_buff(name, static_cast<std::uint32_t>(std::strlen(name) + 1));
-            static const std::uintptr_t table[]{reinterpret_cast<std::uintptr_t>(&delete_terrain)};
+            static const std::uintptr_t table[]{method_table::Address(&delete_terrain)};
             *entry = {table, nullptr, list.tail, id};
             if (list.tail) list.tail->next = entry;
             else list.head = entry;

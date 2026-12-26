@@ -1,4 +1,5 @@
 #include "menus/mm_instant_config.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include "menus/mm_instant_io.h"
@@ -32,7 +33,7 @@ void assign_text(String& target, const char* source) {
 }
 
 ConfigNode* make_node(const char* key) {
-    static const std::uintptr_t table[]{reinterpret_cast<std::uintptr_t>(&delete_node)};
+    static const std::uintptr_t table[]{method_table::Address(&delete_node)};
     auto* node = static_cast<ConfigNode*>(AllocateObject(sizeof(ConfigNode)));
     *node = {table, nullptr, nullptr, nullptr, {}, {}, {}};
     assign_text(node->key, key);

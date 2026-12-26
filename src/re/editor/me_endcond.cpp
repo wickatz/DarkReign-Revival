@@ -1,4 +1,5 @@
 #include "editor/me_endcond.h"
+#include "core/method_table.h"
 #include "editor/me_edit.h"
 
 #include "ai/ai.h"
@@ -140,8 +141,8 @@ Layer* make_description_slider() {
     static const auto table = [base] {
         std::array<std::uintptr_t, 18> entries{};
         std::copy_n(base, entries.size(), entries.begin());
-        entries[2] = reinterpret_cast<std::uintptr_t>(DeleteTISlider);
-        entries[10] = reinterpret_cast<std::uintptr_t>(DrawTISlider);
+        entries[2] = method_table::Address(DeleteTISlider);
+        entries[10] = method_table::Address(DrawTISlider);
         return entries;
     }();
     slider->vtable = table.data() + 2;

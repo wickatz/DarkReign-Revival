@@ -16,12 +16,19 @@ namespace dk::ui_canvas {
 // width/height: window pixels. frame_w/frame_h: logical interface frame.
 // map_scale: window pixels per battlefield pixel.
 bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map);
+// Menus keep their 640x480 layout, enlarged and centred. The margins continue
+// the background picture.
+bool ConfigureMenu(int width, int height);
 void Disable();
 bool Active() noexcept;
+bool Menu() noexcept;
+double ScaleX() noexcept; // Window pixels per interface pixel.
+double ScaleY() noexcept;
 int Width() noexcept;
 int Height() noexcept;
 const std::uint8_t* Pixels() noexcept;
 void Clear();
+void ClearToBlack(); // Colour 0 is not black in every movie.
 
 // The battlefield frame keeps the original margins (32 rows above, 192 columns
 // to the right), so its layout is computed like the interface's.
@@ -58,8 +65,27 @@ void Radar(const Clip* clip, int x, int y, const TILE_BITMAP* source, int width,
 // keyed: colour 0 is transparent. colors: optional 256-entry remap.
 void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int sy, int width, int height,
           bool keyed, const std::uint8_t* colors);
-// Text in one of the Latin sheet fonts; false when the slot has no outline version.
-bool Text(const Clip* clip, int x, int y, const char* string, int length, int width, int slot, const std::uint8_t* colors);
+// A font drawn on one sheet: `offsets` and `widths` are indexed by character.
+struct SheetFont {
+    const std::uint8_t* pixels;
+    int width, height;
+    std::uint16_t offsets[256], widths[256];
+
+    template<class Font> explicit SheetFont(const Font& font) : pixels(font.pixels), width(font.width), height(font.height) {
+        for (int i = 0; i < 256; ++i) {
+            offsets[i] = static_cast<std::uint16_t>(font.offsets[i]);
+            widths[i] = font.widths[i];
+        }
+    }
+};
+// False when the sheet has no outline version. shadowed: the sheet's darkest
+// shade is a drop shadow. colors: optional 256-entry remap.
+bool Text(const Clip* clip, int x, int y, const char* string, int length, int width, const SheetFont& font, bool shadowed,
+          const std::uint8_t* colors);
+// A whole picture or movie frame, scaled to the given place in a menu.
+void Picture(const std::uint8_t* pixels, int source_width, int source_height, int x, int y, int width, int height, bool margins);
+// The colours a menu is drawn for, whatever a fade is showing. RGB, `stride` bytes apart.
+void SetPalette(const std::uint8_t* rgb, int stride);
 
 // Capitals that fill the given box, one colour per row, over an engraved edge.
 void Label(int x, int y, int width, int height, const char* string, const std::uint8_t* rows, int shade);

@@ -1,4 +1,5 @@
 #include "menus/mm_instant_lan.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -44,13 +45,13 @@ template<class R = void, class... Args>
 R call_slot(void* object, std::size_t offset, Args... args) {
     using Method = R (*)(void*, void*, Args...);
     const auto* table = *static_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Method>(table[offset / 4])(
+    return method_table::Get<Method>(table[offset / 4])(
         object, nullptr, args...);
 }
 
 template<class Function>
 std::uintptr_t address(Function function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 

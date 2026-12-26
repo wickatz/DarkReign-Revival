@@ -13,6 +13,7 @@
 #include "ui/shell_redwin.h"
 #include "core/tactics.h"
 #include "core/tlog.h"
+#include "render/ui_canvas.h"
 #include "render/video.h"
 
 #include <SDL.h>
@@ -141,6 +142,14 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
             if (!adjusted) Video_SetPalette(colors, 0, 256);
             centered(*movie, back->pixels, std::min(back->width, screen_width),
                      std::min(back->height, screen_height), back->width, x, y, doubled ? 2 : 1);
+            if (ui_canvas::Menu()) {
+                const int scale = doubled ? 2 : 1, rows = std::min(2, movie->y_scale() * scale);
+                const int width = frame.width * scale, height = frame.height * rows;
+                ui_canvas::SetPalette(frame.palette, 3);
+                if (intro) ui_canvas::ClearToBlack();
+                ui_canvas::Picture(frame.indices, frame.width, frame.height, x + (screen_width - width) / 2,
+                                   y + (screen_height - height) / 2, width, height, !intro);
+            }
             Backbuf_UngetBackbuffer();
             sound.submit(frame);
             const auto presenting = Clock::now();

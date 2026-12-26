@@ -1,4 +1,5 @@
 #include "menus/mm_instant_map_popup.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
@@ -59,8 +60,8 @@ inline int& instant_action() noexcept { return ::dk::g_instant_action; }
 inline auto& fonts() noexcept { return ::dk::mm_instant::active_menu.fonts; }
 
 template<class Fn, class Object>
-Fn method(Object* object, std::size_t offset) {
-    return reinterpret_cast<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
+method_table::Method<Fn> method(Object* object, std::size_t offset) {
+    return method_table::Get<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
 }
 
 

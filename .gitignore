@@ -1,5 +1,8 @@
 /artifacts/
 /runtime/
+# Made from the game's artwork by tools/upscale_menu_art.py.
+/upscaled/
+*.hd
 __pycache__/
 /.codegraph/
 /.idea/

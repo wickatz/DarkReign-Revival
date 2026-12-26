@@ -1,4 +1,5 @@
 #include "editor/me_desktop.h"
+#include "core/method_table.h"
 #ifndef _WIN32
 #include "platform/dk_platform_posix.h"
 #endif
@@ -150,8 +151,8 @@ Layer* make_banner_slider() {
     static const auto table = [slider] {
         std::array<std::uintptr_t, 18> result{};
         std::copy_n(slider->vtable - 2, result.size(), result.begin());
-        result[2] = reinterpret_cast<std::uintptr_t>(DeleteTISlider);
-        result[2 + 0x20 / 4] = reinterpret_cast<std::uintptr_t>(DrawTISlider);
+        result[2] = method_table::Address(DeleteTISlider);
+        result[2 + 0x20 / 4] = method_table::Address(DrawTISlider);
         return result;
     }();
     slider->vtable = table.data() + 2;
@@ -165,12 +166,12 @@ void install_preview_table(ScrollBitmapObject* object) {
     static const auto table = [object] {
         std::array<std::uintptr_t, 12> result{};
         std::copy_n(object->vtable - 2, result.size(), result.begin());
-        result[2] = reinterpret_cast<std::uintptr_t>(Delete);
-        result[4] = reinterpret_cast<std::uintptr_t>(Draw);
-        if constexpr (Select != nullptr) result[7] = reinterpret_cast<std::uintptr_t>(Select);
-        if constexpr (Tooltip != nullptr) result[8] = reinterpret_cast<std::uintptr_t>(Tooltip);
-        if constexpr (Paint != nullptr) result[10] = reinterpret_cast<std::uintptr_t>(Paint);
-        if constexpr (Display != nullptr) result[11] = reinterpret_cast<std::uintptr_t>(Display);
+        result[2] = method_table::Address(Delete);
+        result[4] = method_table::Address(Draw);
+        if constexpr (Select != nullptr) result[7] = method_table::Address(Select);
+        if constexpr (Tooltip != nullptr) result[8] = method_table::Address(Tooltip);
+        if constexpr (Paint != nullptr) result[10] = method_table::Address(Paint);
+        if constexpr (Display != nullptr) result[11] = method_table::Address(Display);
         return result;
     }();
     object->vtable = table.data() + 2;

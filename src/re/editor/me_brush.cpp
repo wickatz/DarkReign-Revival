@@ -1,4 +1,5 @@
 #include "editor/me_brush.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "render/cursor.h"
@@ -79,9 +80,9 @@ const BrushTable& BaseTable() {
     // Native table 005B26B0. Empty slots still have their own stack signatures.
     static const auto table = [] {
         BrushTable result;
-        result.fill(reinterpret_cast<std::uintptr_t>(no_action<>));
+        result.fill(method_table::Address(no_action<>));
         const auto assign = [&result](unsigned slot, auto method) {
-            result[slot / 4] = reinterpret_cast<std::uintptr_t>(method);
+            result[slot / 4] = method_table::Address(method);
         };
         assign(0x00, NewState);
         for (unsigned slot : {0x04U, 0x08U, 0x0CU}) assign(slot, no_hit<>);

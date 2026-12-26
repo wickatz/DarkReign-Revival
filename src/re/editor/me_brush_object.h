@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/dk_structs.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_layers.h"
 
 #include <array>
@@ -31,8 +32,8 @@ inline ObjectList pending_editor_removal{};
 inline ObjectList editor_selection{};
 
 template<class Fn, class T>
-Fn slot(const T* object, unsigned offset) {
-    return reinterpret_cast<Fn>(object->table[offset / 4]);
+method_table::Method<Fn> slot(const T* object, unsigned offset) {
+    return method_table::Get<Fn>(object->table[offset / 4]);
 }
 
 template<class T, class... Args>
@@ -43,7 +44,7 @@ void call(T* object, unsigned offset, Args... args) {
 using NodeTable = std::array<std::uintptr_t, 27>;
 template<class Fn>
 void assign(NodeTable& table, unsigned offset, Fn fn) {
-    table[offset / 4] = reinterpret_cast<std::uintptr_t>(fn);
+    table[offset / 4] = method_table::Address(fn);
 }
 
 const NodeTable& BaseNodeTable();

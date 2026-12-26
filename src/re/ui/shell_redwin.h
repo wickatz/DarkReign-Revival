@@ -15,6 +15,7 @@ using RedwinProc = std::intptr_t (*)(REDWIN_WINDOW*, unsigned, RedwinWord, Redwi
 
 void redwinPaletteSet(const void* rgb, int first, int count);
 void redwinPaletteUpdate();
+void redwinPaletteColor(int index, std::uint8_t (&rgb)[3]); // Before any fade.
 void redwinScreenUpdate();
 void redwinPaletteChange(const void* rgb, int first, int end);
 void redwinPaletteSaveTemp(const void* rgb);

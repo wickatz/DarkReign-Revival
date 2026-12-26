@@ -826,6 +826,8 @@ std::intptr_t shellProcMain(REDWIN_WINDOW* window, unsigned message, RedwinWord 
         const auto* up = lookup_shell_string(japanese ? original_data::str_0060D6B8 : original_data::str_0060D6D8);
         shellButtonBlue(window, shell_layout[14] - (japanese ? 0 : 9), shell_layout[15], 80, 30, 239, up);
         const auto* down = lookup_shell_string(japanese ? original_data::str_0060D6C4 : original_data::str_0060D6E4);
+        // Not every text file names this button.
+        if (!std::strcmp(down, "Undefined")) down = "MORE CREDITS";
         shellButtonBlue(window, shell_layout[16] + (japanese ? 0 : 5), shell_layout[17], 80, 30, 240, down);
         const auto* quit = lookup_shell_string(original_data::str_0060D6F8);
         shellButtonBlue(window, shell_layout[18], shell_layout[19], 160, 30, 4, quit);

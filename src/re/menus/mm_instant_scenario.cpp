@@ -1,4 +1,5 @@
 #include "menus/mm_instant_scenario.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -60,7 +61,7 @@ template<class... Args>
 void invoke(void* object, std::size_t slot, Args... args) {
     using Method = void (*)(void*, void*, Args...);
     const auto* table = *static_cast<const std::uintptr_t* const*>(object);
-    reinterpret_cast<Method>(table[slot / 4])(object, nullptr, args...);
+    method_table::Get<Method>(table[slot / 4])(object, nullptr, args...);
 }
 
 std::size_t read_block(TlogFile* file, void* out, std::uint32_t size) {

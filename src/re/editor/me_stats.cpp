@@ -1,4 +1,5 @@
 #include "editor/me_stats.h"
+#include "core/method_table.h"
 #include <cstdlib>
 #include "editor/me.h"
 
@@ -111,8 +112,8 @@ Layer* empty_ti_slider() {
     static const auto table = [base_table] {
         std::array<std::uintptr_t, 18> slots{};
         std::copy_n(base_table, slots.size(), slots.begin());
-        slots[2] = reinterpret_cast<std::uintptr_t>(DeleteTISlider);
-        slots[10] = reinterpret_cast<std::uintptr_t>(DrawTISlider);
+        slots[2] = method_table::Address(DeleteTISlider);
+        slots[10] = method_table::Address(DrawTISlider);
         return slots;
     }();
     slider->vtable = table.data() + 2;

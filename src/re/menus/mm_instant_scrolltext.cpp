@@ -1,4 +1,5 @@
 #include "menus/mm_instant_scrolltext.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -29,7 +30,7 @@ int subtract(int a, int b) {
 }
 
 template<class Fn> std::uintptr_t address(Fn fn) {
-    return reinterpret_cast<std::uintptr_t>(fn);
+    return method_table::Address(fn);
 }
 
 void bitmap_row_select(ScrollBitmapObject*, void*, const NativePoint*, int) {} // 004EC400
@@ -482,7 +483,7 @@ ScrollBitmapObject* ConstructScrollBitmapObject(ScrollBitmapObject* row, void*,
 void InitializeScrollBitmapObject(ScrollBitmapObject* row, void*) {
     using Init = void (*)(Bitmap*, void*);
     for (auto& bitmap : row->bitmaps) {
-        reinterpret_cast<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
+        method_table::Get<Init>(bitmap.rect.vtable[2])(&bitmap, nullptr);
     }
 }
 

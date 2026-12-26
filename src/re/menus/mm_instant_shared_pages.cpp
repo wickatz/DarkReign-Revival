@@ -1,4 +1,5 @@
 #include "menus/mm_instant_entry.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include <cstdio>
@@ -44,12 +45,12 @@ int minus(int a, int b) {
 }
 
 template<class Fn> std::uintptr_t address(Fn fn) {
-    return reinterpret_cast<std::uintptr_t>(fn);
+    return method_table::Address(fn);
 }
 
-template<class Fn> Fn slot(void* object, unsigned offset) {
+template<class Fn> method_table::Method<Fn> slot(void* object, unsigned offset) {
     const auto* table = *static_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Fn>(table[offset / 4]);
+    return method_table::Get<Fn>(table[offset / 4]);
 }
 
 template<LayerEvent Va>

@@ -1,4 +1,5 @@
 #include "editor/me_controls.h"
+#include "core/method_table.h"
 #include <cstdio>
 
 #include "core/dk_globals.h"
@@ -48,13 +49,13 @@ void install_table(Layer* base) {
     static const auto table = [base] {
         std::array<std::uintptr_t, RefreshOverride == nullptr ? 17 : 18> result{};
         std::copy_n(base->vtable - 2, 17, result.begin());
-        result[2] = reinterpret_cast<std::uintptr_t>(Delete);
-        if constexpr (UpdateOverride != nullptr) result[2 + 0x14 / 4] = reinterpret_cast<std::uintptr_t>(UpdateOverride);
-        if constexpr (DrawOverride != nullptr) result[2 + 0x20 / 4] = reinterpret_cast<std::uintptr_t>(DrawOverride);
-        if constexpr (InitOverride != nullptr) result[2 + 0x24 / 4] = reinterpret_cast<std::uintptr_t>(InitOverride);
-        if constexpr (MessageOverride != nullptr) result[2 + 0x18 / 4] = reinterpret_cast<std::uintptr_t>(MessageOverride);
-        if constexpr (StatOverride != nullptr) result[2 + 0x28 / 4] = reinterpret_cast<std::uintptr_t>(StatOverride);
-        if constexpr (RefreshOverride != nullptr) result[2 + 0x3C / 4] = reinterpret_cast<std::uintptr_t>(RefreshOverride);
+        result[2] = method_table::Address(Delete);
+        if constexpr (UpdateOverride != nullptr) result[2 + 0x14 / 4] = method_table::Address(UpdateOverride);
+        if constexpr (DrawOverride != nullptr) result[2 + 0x20 / 4] = method_table::Address(DrawOverride);
+        if constexpr (InitOverride != nullptr) result[2 + 0x24 / 4] = method_table::Address(InitOverride);
+        if constexpr (MessageOverride != nullptr) result[2 + 0x18 / 4] = method_table::Address(MessageOverride);
+        if constexpr (StatOverride != nullptr) result[2 + 0x28 / 4] = method_table::Address(StatOverride);
+        if constexpr (RefreshOverride != nullptr) result[2 + 0x3C / 4] = method_table::Address(RefreshOverride);
         return result;
     }();
     base->vtable = table.data() + 2;

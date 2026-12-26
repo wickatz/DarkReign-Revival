@@ -1,4 +1,5 @@
 #include "editor/me_minimap.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
@@ -40,8 +41,8 @@ const std::uintptr_t* minimap_vtable(const std::uintptr_t* layer_vtable) {
     static const auto table = [layer_vtable] {
         std::array<std::uintptr_t, 17> slots{};
         std::copy_n(layer_vtable - 2, slots.size(), slots.begin());
-        slots[2] = reinterpret_cast<std::uintptr_t>(MeMiniMap_Delete);
-        slots[7] = reinterpret_cast<std::uintptr_t>(MeMiniMap_Update);
+        slots[2] = method_table::Address(MeMiniMap_Delete);
+        slots[7] = method_table::Address(MeMiniMap_Update);
         return slots;
     }();
     return table.data() + 2;

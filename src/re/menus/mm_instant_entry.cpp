@@ -1,4 +1,5 @@
 #include "menus/mm_instant_entry.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_scenario.h"
 #include "net/net_session.h"
@@ -82,9 +83,9 @@ inline auto& session_start_pending() noexcept { return ::dk::g_session_launch_pe
 
 
 template<class Fn>
-Fn virtual_slot(void* object, std::size_t offset) {
+method_table::Method<Fn> virtual_slot(void* object, std::size_t offset) {
     const auto* table = *static_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Fn>(table[offset / 4]);
+    return method_table::Get<Fn>(table[offset / 4]);
 }
 
 void add_layer(Layer* parent, Layer* child) {

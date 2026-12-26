@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/dk_platform.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
 #include "menus/mm_chat.h"
@@ -17,8 +18,8 @@ void PopulateInternetRoster();
 
 namespace dk::mm_instant::transport {
 
-template<class Fn, class Object> Fn method(Object* object, unsigned offset) {
-    return reinterpret_cast<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
+template<class Fn, class Object> method_table::Method<Fn> method(Object* object, unsigned offset) {
+    return method_table::Get<Fn>((*reinterpret_cast<const std::uintptr_t* const*>(object))[offset / 4]);
 }
 
 inline Desktop* desktop() { return ::dk::mm_instant::active_menu.desktop; }

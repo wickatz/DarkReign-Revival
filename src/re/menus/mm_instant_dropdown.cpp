@@ -1,4 +1,5 @@
 #include "menus/mm_instant_dropdown.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_scrolltext.h"
 #include "core/dk_globals.h"
 
@@ -33,7 +34,7 @@ auto& table_at(Layer* layer) {
 
 template<class Fn>
 std::uintptr_t address(Fn fn) {
-    return reinterpret_cast<std::uintptr_t>(fn);
+    return method_table::Address(fn);
 }
 
 const std::uintptr_t* vtable(const std::uintptr_t* base) {
@@ -166,7 +167,7 @@ Layer* ConstructPlainTIScrollDropDown(Layer* layer, void*, const char* name, Lay
 
 void InitTIScrollDropDown(Layer* layer, void*) {
     for (auto& bitmap : dropdown(layer).bitmaps) {
-        reinterpret_cast<decltype(&InitializeBitmap)>(bitmap.rect.vtable[2])(&bitmap, nullptr);
+        method_table::Get<decltype(&InitializeBitmap)>(bitmap.rect.vtable[2])(&bitmap, nullptr);
     }
 }
 
@@ -186,7 +187,7 @@ void DrawTIScrollDropDown(Layer* layer, void*, const NativeRect*) {
     if (auto* selected = control.selected) {
         const auto offset = MakeNativePoint(0, sub(closed_rect.height / 2, selected->rect.coordinates.height / 2));
         const auto state = 4 | ((control.state & 1U) ? 2 : 0) | ((flags(layer) & 0x400U) ? 1 : 0);
-        reinterpret_cast<ScrollItemDraw>(selected->vtable[2])(selected, nullptr, &offset, &control.closed_rect, state);
+        method_table::Get<ScrollItemDraw>(selected->vtable[2])(selected, nullptr, &offset, &control.closed_rect, state);
     }
     if (control.state & 1U) {
         bevel(inset(frame_of(control.open_rect.coordinates), -2), 2, true);

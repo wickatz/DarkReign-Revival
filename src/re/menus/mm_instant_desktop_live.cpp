@@ -1,4 +1,5 @@
 #include "menus/mm_instant_desktop_live.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -28,6 +29,7 @@
 #include "menus/mm_instant_config.h"
 #include "menus/mm_instant_layers.h"
 #include "platform/mouse.h"
+#include "render/video.h"
 #include "core/tactics.h"
 #include "core/tlog.h"
 #include "core/utils.h"
@@ -42,7 +44,7 @@ namespace {
 
 template<class Function>
 std::uintptr_t slot(Function function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 
@@ -491,6 +493,7 @@ void tactics_update_pre(Desktop* desktop, void*) {
         desktop->flags &= ~3U; // Stop both the outer and modal runs.
         ::dk::g_video_state = 6;
     }
+    if (Video_FitMenuToWindow()) tactics_refresh(desktop, nullptr, nullptr);
 }
 
 void tactics_update_post(Desktop* desktop, void*) {
@@ -532,7 +535,7 @@ void tactics_dump(Desktop* desktop, void*, Layer* layer, int depth) {
              remaining, layer->name.data, layer->flags & 0x2000U ? 'V' : ' ');
         if (auto* child = layer->child) {
             const auto* table = desktop->table;
-            const auto dump = reinterpret_cast<decltype(&tactics_dump)>(table[1]);
+            const auto dump = method_table::Get<decltype(&tactics_dump)>(table[1]);
             dump(desktop, nullptr, child, add(depth, 1));
         }
     }

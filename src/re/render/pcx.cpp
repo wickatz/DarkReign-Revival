@@ -5,6 +5,7 @@
 
 #include "render/backbuf.h"
 #include "render/graph.h"
+#include "render/ui_canvas.h"
 #include "core/utils.h"
 
 namespace dk {
@@ -59,7 +60,14 @@ int Pcx_LoadToScreen(const char* root, const char* name) {
     std::uint8_t palette[256 * 3]{};
     Graph_PaletteSet(palette, 0, 256);
     Graph_LoadPCXPalette(path, palette);
-    read_bitmap(path, Backbuf_GetBackbuffer());
+    auto* screen = Backbuf_GetBackbuffer();
+    read_bitmap(path, screen);
+    if (ui_canvas::Menu()) {
+        std::uint8_t colors[256 * 3];
+        for (int i = 0; i < 256 * 3; ++i) colors[i] = static_cast<std::uint8_t>(palette[i] << 2);
+        ui_canvas::SetPalette(colors, 3);
+        ui_canvas::Picture(screen->pixels, width, height, 0, 0, width, height, true);
+    }
     Graph_PageUpdate();
     Graph_PaletteSet(palette, 0, 256);
     return 1;

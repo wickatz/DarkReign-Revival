@@ -1,4 +1,5 @@
 #include "menus/mm_anet.h"
+#include "core/method_table.h"
 #include "core/dk_data.h"
 #include "menus/mm_asvr.h"
 #include "menus/mm_mouse.h"
@@ -707,7 +708,7 @@ int MM_anet_join_room(NET_SESSION_DESC* descriptor) {
 namespace {
 
 template<class Function>
-std::uintptr_t address(Function function) { return reinterpret_cast<std::uintptr_t>(function); }
+std::uintptr_t address(Function function) { return method_table::Address(function); }
 
 struct MessageRow {
     ScrollItem base;

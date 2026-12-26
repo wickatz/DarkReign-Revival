@@ -3,11 +3,15 @@
 #include "core/dk_globals.h"
 #include "net/net_zlib.h"
 #include "render/backbuf.h"
+#include "render/hd_art.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -18,6 +22,7 @@ namespace {
 #include "render/ui_font_data.inc"
 
 constexpr int top_bar = 32, side_bar = 192;
+constexpr int menu_width = 640, menu_height = 480;
 
 struct Rect {
     int left, top, right, bottom;
@@ -33,11 +38,12 @@ struct View {
     const std::uint8_t* logical{};
     int width{}, height{}; // Logical size.
     double scale_x = 1, scale_y = 1;
+    int origin_x{};                // Menus are centred.
     int origin_y{}, logical_top{}; // The battlefield view starts below the top bar.
     double text_scale = 1;
     Rect bounds{};
 
-    int X(int x) const { return static_cast<int>(std::floor(x * scale_x + 0.5)); }
+    int X(int x) const { return origin_x + static_cast<int>(std::floor(x * scale_x + 0.5)); }
     int Y(int y) const { return origin_y + static_cast<int>(std::floor((y - logical_top) * scale_y + 0.5)); }
     Rect Area(int x, int y, int w, int h) const { return {X(x), Y(y), X(x + w), Y(y + h)}; }
     Rect Clipped(const Clip* clip) const {
@@ -54,11 +60,20 @@ struct Art {
 
 struct Glyph { int width{}, height{}, left{}, above{}; std::vector<std::uint8_t> alpha; };
 
+// The sheet fonts shade their letters from top to bottom, and the in-game ones
+// draw a dark drop shadow. Both are read from the sheet itself.
+struct Shading {
+    int height{}, shadow{}, top{}, baseline{};
+    std::array<std::uint8_t, 48> rows{};
+    bool Usable() const { return baseline > top; }
+};
+
 struct State {
     bool active{};
     int suspended{};
     int width{}, height{}, frame_w{}, frame_h{}, map_scale = 1;
     bool smooth_map{};
+    bool menu{};
     std::vector<std::uint8_t> pixels, map, smoothed;
     int map_w{}, map_h{};
     View interface_view, map_view;
@@ -67,40 +82,59 @@ struct State {
     std::unordered_map<std::uint64_t, Art> art;
     std::size_t art_bytes{};
     std::unordered_map<std::uint64_t, Glyph> glyphs;
-    std::vector<std::int16_t> nearest;
+    std::unordered_map<std::uint64_t, Shading> styles;
+    std::unique_ptr<std::atomic<std::int16_t>[]> nearest; // Filled on demand, also by worker threads.
+    std::array<std::uint8_t, 256> step{}; // Channel value to table step, and back.
+    std::array<std::uint8_t, 64> value{};
     std::array<SavedVideoColor, 256> palette{};
     std::vector<std::uint8_t> under_cursor;
     Rect cursor{};
 };
 State state;
 
+// Kept when the window changes size.
+std::array<SavedVideoColor, 256> menu_palette{};
+
 std::uint8_t* pixel(int x, int y) { return state.pixels.data() + static_cast<std::size_t>(y) * state.width + x; }
 
 // ---------------------------------------------------------------- colours
 
+constexpr std::size_t table_size = 64 * 64 * 64;
+
 void refresh_palette() {
-    if (!state.nearest.empty() && std::memcmp(state.palette.data(), saved_video_palette, sizeof saved_video_palette) == 0) return;
-    std::memcpy(state.palette.data(), saved_video_palette, sizeof saved_video_palette);
-    state.nearest.assign(64 * 64 * 64, -1);
+    // A menu fades by changing the palette on screen. Its colours are always
+    // chosen for the full palette, or every step would need new artwork.
+    const auto* current = state.menu ? menu_palette.data() : saved_video_palette;
+    if (state.nearest && std::memcmp(state.palette.data(), current, sizeof state.palette) == 0) return;
+    std::memcpy(state.palette.data(), current, sizeof state.palette);
+    if (!state.nearest) state.nearest = std::make_unique<std::atomic<std::int16_t>[]>(table_size);
+    for (std::size_t i = 0; i < table_size; ++i) state.nearest[i].store(-1, std::memory_order_relaxed);
+    // Menu art is mostly near-black, so give dark values more of the table.
+    for (int i = 0; i < 64; ++i)
+        state.value[i] = static_cast<std::uint8_t>(state.menu ? std::lround(i * i * 255.0 / (63 * 63)) : i * 255 / 63);
+    for (int i = 0; i < 256; ++i)
+        state.step[i] = static_cast<std::uint8_t>(std::lround(state.menu ? std::sqrt(i / 255.0) * 63 : i * 63 / 255.0));
     state.art.clear();
     state.art_bytes = 0;
+    state.styles.clear();
 }
 
 std::uint8_t closest(float r, float g, float b) {
-    const auto six = [](float value) { return std::clamp(static_cast<int>(value * (63.0F / 255.0F) + 0.5F), 0, 63); };
-    const int red = six(r), green = six(g), blue = six(b);
+    const auto step = [](float value) { return state.step[std::clamp(static_cast<int>(value + 0.5F), 0, 255)]; };
+    const int red = step(r), green = step(g), blue = step(b);
     auto& entry = state.nearest[static_cast<std::size_t>(red) << 12 | green << 6 | blue];
-    if (entry < 0) {
-        int best = 0, best_distance = 1 << 30;
+    int best = entry.load(std::memory_order_relaxed);
+    if (best < 0) {
+        int best_distance = 1 << 30;
         for (int i = 0; i < 256; ++i) {
             const auto& c = state.palette[i];
-            const int dr = red * 255 / 63 - c.red, dg = green * 255 / 63 - c.green, db = blue * 255 / 63 - c.blue;
+            const int dr = state.value[red] - c.red, dg = state.value[green] - c.green, db = state.value[blue] - c.blue;
             const int distance = 3 * dr * dr + 6 * dg * dg + 2 * db * db;
             if (distance < best_distance) { best_distance = distance; best = i; }
         }
-        entry = static_cast<std::int16_t>(best);
+        entry.store(static_cast<std::int16_t>(best), std::memory_order_relaxed);
     }
-    return static_cast<std::uint8_t>(entry);
+    return static_cast<std::uint8_t>(best);
 }
 
 void blend(std::uint8_t& out, std::uint8_t index, int alpha) {
@@ -347,6 +381,176 @@ void fill(const Rect& area, int color) {
     for (int y = area.top; y < area.bottom; ++y) std::memset(pixel(area.left, y), color, area.right - area.left);
 }
 
+// ---------------------------------------------------------------- pictures
+
+struct Source { const std::uint8_t* rgb; int pitch; double left, top, width, height; };
+
+// Where each output column or row reads from. Beyond the picture it continues
+// as a mirror image that fades to black. A picture inside a light frame only
+// lets the frame fade out, since a mirror image would double it.
+struct Taps {
+    int count{};
+    std::vector<int> index;
+    std::vector<float> weight, light;
+
+    Taps(double from, double length, int out, int start, int inner, bool framed) {
+        const double ratio = length / inner, radius = std::max(1.0, ratio) / 2 + (ratio < 1 ? 0.5 : 0);
+        count = static_cast<int>(std::ceil(2 * radius)) + 1;
+        const int low = static_cast<int>(from), high = static_cast<int>(std::lround(from + length)) - 1;
+        for (int i = 0; i < out; ++i) {
+            const double centre = from + (i - start + 0.5) * ratio;
+            const int first = static_cast<int>(std::floor(centre - radius));
+            float total = 0;
+            for (int tap = 0; tap < count; ++tap) {
+                const int at = first + tap;
+                const double share = ratio >= 1 ? std::min<double>(at + 1, centre + radius) - std::max<double>(at, centre - radius)
+                                                : 1 - std::abs(at + 0.5 - centre);
+                const int mirrored = framed ? at : at < low ? 2 * low - 1 - at : at > high ? 2 * high + 1 - at : at;
+                index.push_back(std::clamp(mirrored, low, high));
+                weight.push_back(static_cast<float>(std::max(0.0, share)));
+                total += weight.back();
+            }
+            for (int tap = count; tap; --tap) weight[weight.size() - tap] /= total;
+            const int beyond = i < start ? start - i : i >= start + inner ? i - start - inner + 1 : 0;
+            const int margin = i < start ? start : out - start - inner;
+            light.push_back(beyond ? std::pow(1.0F - static_cast<float>(beyond) / static_cast<float>(margin + 1), framed ? 3.0F : 1.4F) : 1.0F);
+        }
+    }
+};
+
+bool light_frame(const Source& source) {
+    const auto light = [&](double column) {
+        double sum = 0;
+        const int rows = static_cast<int>(source.height);
+        for (int row = 0; row < rows; ++row) {
+            const auto* p = source.rgb + ((static_cast<std::size_t>(source.top) + row) * source.pitch + static_cast<std::size_t>(column)) * 3;
+            sum += p[0] * 0.3 + p[1] * 0.6 + p[2] * 0.1;
+        }
+        return sum / rows > 40;
+    };
+    return light(source.left) && light(source.left + source.width - 1);
+}
+
+// Many backgrounds end in a bright one-pixel line. Leave it outside.
+Source without_rim(Source source, double pixel) {
+    source.left += pixel;
+    source.top += pixel;
+    source.width -= 2 * pixel;
+    source.height -= 2 * pixel;
+    return source;
+}
+
+// Scale a colour picture to `inner`, in palette colours. `area` may be larger.
+void paint(const Source& source, const Rect& area, const Rect& inner, std::uint8_t* out, int out_pitch) {
+    const int width = area.right - area.left, height = area.bottom - area.top;
+    const bool framed = (width > inner.right - inner.left || height > inner.bottom - inner.top) && light_frame(source);
+    const Taps across(source.left, source.width, width, inner.left - area.left, inner.right - inner.left, framed);
+    const Taps down(source.top, source.height, height, inner.top - area.top, inner.bottom - inner.top, framed);
+    const auto rows = [&](int from, int to) {
+        const int slots = down.count;
+        std::vector<std::vector<float>> cache(slots, std::vector<float>(static_cast<std::size_t>(width) * 3));
+        std::vector<int> held(slots, -1);
+        std::vector<float> sum(static_cast<std::size_t>(width) * 3);
+        for (int y = from; y < to; ++y) {
+            std::fill(sum.begin(), sum.end(), 0.0F);
+            for (int tap = 0; tap < down.count; ++tap) {
+                const auto at = static_cast<std::size_t>(y) * down.count + tap;
+                const float weight = down.weight[at] * down.light[y];
+                if (weight == 0) continue;
+                const int row = down.index[at], slot = row % slots;
+                auto& line = cache[slot];
+                if (held[slot] != row) {
+                    held[slot] = row;
+                    const auto* in = source.rgb + static_cast<std::size_t>(row) * source.pitch * 3;
+                    for (int x = 0; x < width; ++x) {
+                        float r = 0, g = 0, b = 0;
+                        for (int i = x * across.count, end = i + across.count; i < end; ++i) {
+                            const auto* p = in + across.index[i] * 3;
+                            r += p[0] * across.weight[i];
+                            g += p[1] * across.weight[i];
+                            b += p[2] * across.weight[i];
+                        }
+                        line[x * 3] = r * across.light[x];
+                        line[x * 3 + 1] = g * across.light[x];
+                        line[x * 3 + 2] = b * across.light[x];
+                    }
+                }
+                for (std::size_t i = 0; i < sum.size(); ++i) sum[i] += line[i] * weight;
+            }
+            auto* target = out + static_cast<std::size_t>(y) * out_pitch;
+            for (int x = 0; x < width; ++x) {
+                float r = sum[x * 3], g = sum[x * 3 + 1], b = sum[x * 3 + 2];
+                if (const float light = across.light[x] * down.light[y]; light < 1 && !framed) {
+                    // Nothing in the margins may look like a second button,
+                    // but a bright picture must not end in a hard line.
+                    const float near = std::max(0.0F, (light - 0.85F) / 0.15F);
+                    const float brightest = 26 + 229 * near * near;
+                    const float bright = r * 0.3F + g * 0.6F + b * 0.1F;
+                    const float dim = bright > brightest ? brightest / bright : 1.0F;
+                    r *= dim; g *= dim; b *= dim;
+                }
+                target[x] = dithered(r, g, b, x + area.left, y + area.top);
+            }
+        }
+    };
+    const int workers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, 4);
+    std::vector<std::thread> threads;
+    for (int i = 1; i < workers; ++i) threads.emplace_back(rows, height * i / workers, height * (i + 1) / workers);
+    rows(0, height / workers);
+    for (auto& thread : threads) thread.join();
+}
+
+struct Placement { Rect area, inner; };
+
+// A picture as wide as the menu also covers the margins beside it.
+Placement placement(int x, int y, int width, int height, bool margins) {
+    const auto inner = state.view->Area(x, y, width, height);
+    auto area = inner;
+    if (margins && x == 0 && width == menu_width) {
+        area.left = 0;
+        area.right = state.width;
+        if (y == 0 && height == menu_height) { area.top = 0; area.bottom = state.height; }
+    }
+    return {area, inner};
+}
+
+std::vector<std::uint8_t> to_rgb(const std::uint8_t* pixels, int width, int height) {
+    std::vector<std::uint8_t> rgb;
+    rgb.reserve(static_cast<std::size_t>(width) * height * 3);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(width) * height; ++i) {
+        const auto& c = state.palette[pixels[i]];
+        rgb.insert(rgb.end(), {c.red, c.green, c.blue});
+    }
+    return rgb;
+}
+
+// Large or upscaled menu artwork. False leaves it to the general path.
+bool menu_picture(const Rect& bounds, int x, int y, const TILE_BITMAP* source, int sx, int sy, int width, int height) {
+    const auto fingerprint = hd_art::Fingerprint(source->pixels, source->width, source->height);
+    std::uint64_t key = fingerprint;
+    for (const int part : {x, y, sx, sy, width, height}) key = (key ^ static_cast<unsigned>(part)) * 1099511628211ULL;
+    auto found = state.art.find(key);
+    const auto place = placement(x, y, width, height, true);
+    if (found == state.art.end()) {
+        const auto* better = hd_art::Find(fingerprint);
+        if (!better && (width < 256 || height < 128)) return false;
+        Art art{place.area.right - place.area.left, place.area.bottom - place.area.top, {}, {}};
+        art.index.resize(static_cast<std::size_t>(art.width) * art.height);
+        std::vector<std::uint8_t> plain;
+        if (!better) plain = to_rgb(source->pixels, source->width, source->height);
+        const double scale_x = better ? static_cast<double>(better->width) / source->width : 1;
+        const double scale_y = better ? static_cast<double>(better->height) / source->height : 1;
+        Source whole{better ? better->rgb.data() : plain.data(), better ? better->width : source->width,
+                     sx * scale_x, sy * scale_y, width * scale_x, height * scale_y};
+        if (width == menu_width && height == menu_height) whole = without_rim(whole, scale_x);
+        paint(whole, place.area, place.inner, art.index.data(), art.width);
+        state.art_bytes += art.index.size();
+        found = state.art.insert_or_assign(key, std::move(art)).first;
+    }
+    draw(found->second, place.area.left, place.area.top, bounds);
+    return true;
+}
+
 // ---------------------------------------------------------------- text
 
 const std::vector<std::uint8_t>& font_atlas() {
@@ -382,22 +586,13 @@ const Glyph& glyph(int code, double em_x, double em_y) {
     return state.glyphs.insert_or_assign(key, std::move(result)).first->second;
 }
 
-// The sheet fonts shade their letters from top to bottom and draw a dark drop
-// shadow. Keep both, reading them from the sheet itself.
-struct Shading {
-    const std::uint8_t* pixels{};
-    int height{}, shadow{}, top{}, baseline{};
-    std::array<std::uint8_t, 32> rows{};
-};
-
-const Shading* shading(int slot) {
-    static std::array<Shading, 21> cache{};
-    const auto& font = latin_fonts[slot];
-    if (!font.pixels || font.height < 8 || font.height > 32 || font.width < 200) return nullptr;
-    auto& result = cache[slot];
-    if (result.pixels == font.pixels && result.height == font.height) return &result;
-    result = {font.pixels, font.height, 0, 0, 0, {}};
-    std::array<std::array<int, 256>, 32> counts{};
+const Shading& shading(const SheetFont& font, bool shadowed) {
+    const auto key = hd_art::Fingerprint(font.pixels, font.width, font.height) ^ static_cast<std::uint64_t>(shadowed);
+    if (const auto found = state.styles.find(key); found != state.styles.end()) return found->second;
+    auto& result = state.styles[key];
+    if (font.height < 8 || font.height > static_cast<int>(result.rows.size()) || font.width < 200) return result;
+    result.height = font.height;
+    std::array<std::array<int, 256>, 48> counts{};
     std::array<int, 256> total{};
     for (int code = 'A'; code <= 'z'; ++code) {
         for (int y = 0; y < font.height; ++y) {
@@ -411,33 +606,48 @@ const Shading* shading(int slot) {
     }
     int sum = 0;
     for (const int count : total) sum += count;
-    if (!sum) return nullptr;
-    const auto brightness = [](int i) {
-        const auto& c = saved_video_palette[palette_remaps[i]];
+    if (!sum) return result;
+    const auto brightness = [shadowed](int i) {
+        const auto& c = shadowed ? state.palette[palette_remaps[i]] : state.palette[i];
         return c.red * 3 + c.green * 6 + c.blue;
     };
-    for (int i = 1; i < 256; ++i)
-        if (total[i] * 10 > sum && (!result.shadow || brightness(i) < brightness(result.shadow))) result.shadow = i;
+    if (shadowed)
+        for (int i = 1; i < 256; ++i)
+            if (total[i] * 10 > sum && (!result.shadow || brightness(i) < brightness(result.shadow))) result.shadow = i;
     int previous = 0;
     for (int y = 0; y < font.height; ++y) {
         int best = 0;
-        for (int i = 1; i < 256; ++i)
-            if (i != result.shadow && counts[y][i] > counts[y][best]) best = i;
+        if (shadowed) {
+            for (int i = 1; i < 256; ++i) if (i != result.shadow && counts[y][i] > counts[y][best]) best = i;
+        } else {
+            // The darker shades are the soft edges of the letters, so take one
+            // from the brighter part of the row.
+            std::vector<int> shades;
+            for (int i = 1; i < 256; ++i) shades.insert(shades.end(), counts[y][i], i);
+            const auto at = shades.begin() + static_cast<std::ptrdiff_t>(shades.size() * 3 / 4);
+            std::nth_element(shades.begin(), at, shades.end(), [&](int a, int b) { return brightness(a) < brightness(b); });
+            if (at != shades.end()) best = *at;
+        }
         if (best) previous = best;
         result.rows[y] = static_cast<std::uint8_t>(previous);
     }
-    for (int y = font.height - 1; y >= 0; --y) if (!result.rows[y]) result.rows[y] = result.rows[y + 1];
+    for (int y = font.height - 2; y >= 0; --y) if (!result.rows[y]) result.rows[y] = result.rows[y + 1];
     // Measure capital height from 'H'.
-    result.top = font.height;
+    int top = font.height, baseline = 0;
     for (int y = 0; y < font.height; ++y) {
         for (int x = 0; x < font.widths['H']; ++x) {
             const auto index = font.pixels[y * font.width + font.offsets['H'] + x];
             if (!index || index == result.shadow) continue;
-            result.top = std::min(result.top, y);
-            result.baseline = y + 1;
+            top = std::min(top, y);
+            baseline = y + 1;
         }
     }
-    return result.baseline > result.top ? &result : nullptr;
+    result.top = top;
+    result.baseline = baseline;
+    // The first and last rows of a soft-edged letter are too dark for a crisp one.
+    if (!shadowed && baseline > top + 4)
+        for (int y = 0; y < font.height; ++y) result.rows[y] = result.rows[std::clamp(y, top + 1, baseline - 2)];
+    return result;
 }
 
 constexpr double capital_height = 0.70; // Saira's capitals, in ems.
@@ -455,12 +665,12 @@ struct Run {
     double left;
     int baseline;
     double em, narrow, spacing;
-    int drop; // Shadow offset in window pixels.
+    int drop; // Shadow offset in window pixels; none when zero.
 };
 
 template<class Shade>
 void draw_text(const Rect& bounds, const Run& run, std::uint8_t shadow, const Shade& shade) {
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = run.drop ? 0 : 1; pass < 2; ++pass) {
         const int offset = pass ? 0 : run.drop;
         double pen = run.left;
         for (int i = 0; i < run.length; ++i) {
@@ -523,12 +733,59 @@ bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, b
         return false;
     }
     state.view = &state.interface_view;
-    state.art.clear();
-    state.art_bytes = 0;
-    state.glyphs.clear();
-    state.nearest.clear();
-    state.cursor = {};
     return state.active = true;
+}
+
+bool ConfigureMenu(int width, int height) {
+    if (width < menu_width || height < menu_height) return false;
+    try {
+        state.pixels.assign(static_cast<std::size_t>(width) * height, 0);
+    } catch (const std::bad_alloc&) {
+        Disable();
+        return false;
+    }
+    state.menu = true;
+    state.width = width;
+    state.height = height;
+    state.frame_w = menu_width;
+    state.frame_h = menu_height;
+    auto& view = state.interface_view;
+    view = {};
+    view.width = menu_width;
+    view.height = menu_height;
+    view.scale_x = view.scale_y = view.text_scale = std::min(static_cast<double>(width) / menu_width, static_cast<double>(height) / menu_height);
+    view.origin_x = (width - static_cast<int>(std::lround(menu_width * view.scale_x))) / 2;
+    view.origin_y = (height - static_cast<int>(std::lround(menu_height * view.scale_y))) / 2;
+    view.bounds = {0, 0, width, height};
+    state.view = &view;
+    return state.active = true;
+}
+
+void SetPalette(const std::uint8_t* rgb, int stride) {
+    for (auto& color : menu_palette) {
+        color = {rgb[0], rgb[1], rgb[2], 0};
+        rgb += stride;
+    }
+}
+
+double ScaleX() noexcept { return state.interface_view.scale_x; }
+double ScaleY() noexcept { return state.interface_view.scale_y; }
+bool Menu() noexcept { return state.active && state.menu; }
+
+void Picture(const std::uint8_t* pixels, int source_width, int source_height, int x, int y, int width, int height, bool margins) {
+    if (!Menu() || state.suspended) return;
+    refresh_palette();
+    const auto place = placement(x, y, width, height, margins);
+    const auto visible = intersect(place.area, state.view->bounds);
+    if (place.area.empty() || visible.left != place.area.left || visible.top != place.area.top ||
+        visible.right != place.area.right || visible.bottom != place.area.bottom) return;
+    const auto* better = hd_art::Find(hd_art::Fingerprint(pixels, source_width, source_height));
+    std::vector<std::uint8_t> plain;
+    if (!better) plain = to_rgb(pixels, source_width, source_height);
+    const int w = better ? better->width : source_width, h = better ? better->height : source_height;
+    Source whole{better ? better->rgb.data() : plain.data(), w, 0, 0, static_cast<double>(w), static_cast<double>(h)};
+    if (margins) whole = without_rim(whole, static_cast<double>(w) / source_width);
+    paint(whole, place.area, place.inner, pixel(place.area.left, place.area.top), state.width);
 }
 
 void Disable() { state = {}; }
@@ -537,6 +794,12 @@ int Width() noexcept { return state.width; }
 int Height() noexcept { return state.height; }
 const std::uint8_t* Pixels() noexcept { return state.pixels.data(); }
 void Clear() { std::fill(state.pixels.begin(), state.pixels.end(), 0); }
+
+void ClearToBlack() {
+    if (!Menu() || state.suspended) return;
+    refresh_palette();
+    std::fill(state.pixels.begin(), state.pixels.end(), closest(0, 0, 0));
+}
 
 int MapFrameWidth() noexcept { return state.map_w; }
 int MapFrameHeight() noexcept { return state.map_h; }
@@ -649,7 +912,8 @@ void EndMap() {
 // ------------------------------------------------------------------ drawing
 
 void Box(const Clip* clip, int x, int y, int width, int height, int color) {
-    fill(intersect(state.view->Clipped(clip), state.view->Area(x, y, width, height)), color);
+    const bool everything = state.menu && !clip && x <= 0 && y <= 0 && x + width >= menu_width && y + height >= menu_height;
+    fill(everything ? state.view->bounds : intersect(state.view->Clipped(clip), state.view->Area(x, y, width, height)), color);
 }
 
 void Line(const Clip* clip, int x1, int y1, int x2, int y2, int color) {
@@ -741,6 +1005,7 @@ void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int
     const auto area = view.Area(x, y, width, height);
     const auto bounds = view.Clipped(clip);
     if (area.empty() || intersect(area, bounds).empty()) return;
+    if (state.menu && !keyed && !colors && menu_picture(bounds, x, y, source, sx, sy, width, height)) return;
     static std::vector<std::uint8_t> crop;
     crop.resize(static_cast<std::size_t>(width) * height);
     for (int row = 0; row < height; ++row) {
@@ -752,14 +1017,17 @@ void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int
     draw(artwork(crop, width, height, area.right - area.left, area.bottom - area.top, keyed), area.left, area.top, bounds);
 }
 
-bool Text(const Clip* clip, int x, int y, const char* string, int length, int width, int slot, const std::uint8_t* colors) {
-    const auto* style = shading(slot);
-    if (!style || slot > 1) return false; // Slot 2 holds the seven-segment digits.
+bool Text(const Clip* clip, int x, int y, const char* string, int length, int width, const SheetFont& font, bool shadowed,
+          const std::uint8_t* colors) {
+    if (!font.pixels) return false;
     refresh_palette();
+    const auto& style = shading(font, shadowed);
+    if (!style.Usable()) return false;
+    const auto shade = [colors](int index) { return colors ? colors[index] : static_cast<std::uint8_t>(index); };
     const auto& view = *state.view;
     const auto bounds = view.Clipped(clip);
     const double scale = view.text_scale;
-    const double em = (style->baseline - style->top) / capital_height * scale;
+    const double em = (style.baseline - style.top) / capital_height * scale;
     const auto* text = reinterpret_cast<const std::uint8_t*>(string);
     const double natural = text_width(text, length, em);
     // Fill the width the game reserved: open the spacing a little, or narrow the letters.
@@ -767,14 +1035,14 @@ bool Text(const Clip* clip, int x, int y, const char* string, int length, int wi
     const double narrow = natural > available ? available / natural : 1.0;
     const double spacing = narrow < 1.0 ? 0.0 : std::min((available - natural) / std::max(1, length), 0.6 * scale);
     // Labels on the battlefield may be larger than its zoom; grow them up and out.
-    const double grow_x = width * (scale - view.scale_x) / 2, grow_y = style->baseline * (scale - view.scale_y);
+    const double grow_x = width * (scale - view.scale_x) / 2, grow_y = style.baseline * (scale - view.scale_y);
     const double left = &view == &state.map_view ? view.X(x) - grow_x : view.X(x);
     const double top = &view == &state.map_view ? view.Y(y) - grow_y : view.Y(y);
-    const int baseline = static_cast<int>(std::lround(top + style->baseline * scale));
-    const int drop = std::max(1, static_cast<int>(std::lround(scale * 0.75)));
+    const int baseline = static_cast<int>(std::lround(top + style.baseline * scale));
+    const int drop = shadowed ? std::max(1, static_cast<int>(std::lround(scale * 0.75))) : 0;
 
-    draw_text(bounds, {text, length, left, baseline, em, narrow, spacing, drop}, colors[style->shadow], [&](int row) {
-        return colors[style->rows[std::clamp(static_cast<int>((row + 0.5 - top) / scale), 0, style->height - 1)]];
+    draw_text(bounds, {text, length, left, baseline, em, narrow, spacing, drop}, shade(style.shadow), [&](int row) {
+        return shade(style.rows[std::clamp(static_cast<int>((row + 0.5 - top) / scale), 0, style.height - 1)]);
     });
     return true;
 }

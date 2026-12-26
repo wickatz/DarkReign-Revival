@@ -1,4 +1,5 @@
 #include "menus/mm_instant_desktop.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -50,9 +51,9 @@ void InitializeIOEditLanguage(const char* (*lookup)(const char*, int, const char
 namespace {
 
 template<class Function>
-Function virtual_slot(void* object, std::size_t offset) {
+method_table::Method<Function> virtual_slot(void* object, std::size_t offset) {
     const auto* vtable = *static_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Function>(vtable[offset / 4]);
+    return method_table::Get<Function>(vtable[offset / 4]);
 }
 
 using DesktopOperation = void (*)(Desktop*, void*);
@@ -808,7 +809,7 @@ void DesktopSetVisible(Desktop*, Layer* layer) {
     if (!mm_instant_ui::object_is_hidden(object, nullptr)) {
         using Draw = void (*)(mm_instant_ui::Object*, void*, const mm_instant_ui::Rect*);
         const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(layer);
-        reinterpret_cast<Draw>(vtable[0x20 / 4])(object, nullptr, nullptr);
+        method_table::Get<Draw>(vtable[0x20 / 4])(object, nullptr, nullptr);
     }
 }
 

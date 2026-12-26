@@ -1,4 +1,5 @@
 #include "menus/mm_instant_slider.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 
 #include "render/backbuf.h"
@@ -30,12 +31,12 @@ int multiply(int a, int b) {
 
 template<class Function>
 std::uintptr_t address(Function function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 template<class Function>
-Function slot(const std::uintptr_t* table, unsigned offset) {
-    return reinterpret_cast<Function>(table[offset / 4]);
+method_table::Method<Function> slot(const std::uintptr_t* table, unsigned offset) {
+    return method_table::Get<Function>(table[offset / 4]);
 }
 
 using SliderTable = std::array<std::uintptr_t, 18>; // IRect pair + 16 primary slots.

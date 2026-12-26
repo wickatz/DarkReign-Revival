@@ -1,4 +1,5 @@
 #include "menus/mm_chat.h"
+#include "core/method_table.h"
 #include "core/dk_data.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
@@ -75,7 +76,7 @@ auto& transfer_popup() noexcept { return lobby_transfer_popup; }
 void close_chat_popup(Desktop* desktop, Layer* popup, int modal) {
     using Close = void (*)(Desktop*, void*, Layer*, int);
     const auto* table = desktop->table;
-    reinterpret_cast<Close>(table[0x44 / 4])(desktop, nullptr, popup, modal);
+    method_table::Get<Close>(table[0x44 / 4])(desktop, nullptr, popup, modal);
 }
 
 std::filesystem::path normalize_path(std::string path) {
@@ -628,7 +629,7 @@ void QueueChatMessage(std::uint32_t flags, const char* name, const char* message
         return;
     }
     auto* node = static_cast<MessageNode*>(AllocateObject(sizeof(MessageNode)));
-    static const std::uintptr_t vtable[]{reinterpret_cast<std::uintptr_t>(delete_message)};
+    static const std::uintptr_t vtable[]{method_table::Address(delete_message)};
     auto& list = messages();
     *node = {vtable, list.tail, nullptr, flags, {}};
     if (flags & 2U)
@@ -1054,7 +1055,7 @@ void DestroyChatList(void* storage, void*) {
     while (auto* node = list.head) {
         UnlinkChatListNode(storage, nullptr, node);
         using Delete = void* (*)(void*, void*, unsigned);
-        reinterpret_cast<Delete>(node->vtable[0])(node, nullptr, 1);
+        method_table::Get<Delete>(node->vtable[0])(node, nullptr, 1);
     }
 }
 

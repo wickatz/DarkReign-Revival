@@ -1,4 +1,5 @@
 #include "menus/mm_instant_poll.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -44,7 +45,7 @@ const std::uintptr_t* table(const StaticLabel& label) { return label.base.vtable
 template<class R = void, class Object, class... Args>
 R call_slot(Object* object, std::size_t offset, Args... args) {
     using Method = R (*)(Object*, void*, Args...);
-    return reinterpret_cast<Method>(table(*object)[offset / 4])(object, nullptr, args...);
+    return method_table::Get<Method>(table(*object)[offset / 4])(object, nullptr, args...);
 }
 
 void attach(Layer* parent, void* child) {

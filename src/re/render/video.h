@@ -48,6 +48,10 @@ void Video_SetControllerEventCallback(void (*callback)(const SDL_Event&));
 
 // Mode changes and framebuffer allocation run on the video thread.
 void Video_SetDynamicGameplayMode(bool enabled);
+// Draw 640x480 menus at the window's resolution. Only for screens that draw
+// through render/graph.
+void Video_SetMenuMode(bool enabled);
+bool Video_FitMenuToWindow(); // Call between frames. True when everything must be drawn again.
 void Video_SetLiveResizeCallback(VideoLiveResizeCallback callback);
 bool Video_DynamicGameplayMode() noexcept;
 // Full-resolution interface: see render/ui_canvas.h.

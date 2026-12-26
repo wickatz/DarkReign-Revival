@@ -1,4 +1,5 @@
 #include "editor/me_brush_terrain.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
@@ -79,7 +80,7 @@ ME_BRUSH* Construct(ME_BRUSH* brush, void*) {
     static const auto table = [] {
         auto result = me_brush::BaseTable();
         const auto assign = [&result](unsigned slot, auto method) {
-            result[slot / 4] = reinterpret_cast<std::uintptr_t>(method);
+            result[slot / 4] = method_table::Address(method);
         };
         assign(0x20, Draw);
         assign(0x24, Display);
@@ -330,7 +331,7 @@ void Pick(ME_BRUSH* brush, void*, const MeMouse* mouse) {
     auto* scrollbox = map_editor.textures;
     const auto* scrollbox_table = *reinterpret_cast<const std::uintptr_t* const*>(scrollbox);
     using SelectIndex = void (*)(Layer*, void*, int);
-    reinterpret_cast<SelectIndex>(scrollbox_table[0x44 / 4])(scrollbox, nullptr, variation * 16 + texture);
+    method_table::Get<SelectIndex>(scrollbox_table[0x44 / 4])(scrollbox, nullptr, variation * 16 + texture);
     auto* desktop = me_editor_prefix().desktop;
     const auto* table = *static_cast<const std::uintptr_t**>(desktop);
     reinterpret_cast<void (*)(void*, void*, int)>(table[0x78 / 4])(desktop, nullptr, 0);

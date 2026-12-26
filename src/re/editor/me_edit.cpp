@@ -1,4 +1,5 @@
 #include "editor/me_edit.h"
+#include "core/method_table.h"
 
 #include "core/dk_globals.h"
 #include "core/dk_structs.h"
@@ -44,14 +45,14 @@ void apply_action(ME_BRUSH* brush) {
         constexpr bool team_only = action == Action::TeamBuildings || action == Action::TeamUnits;
         const int team = team_only ? g_editor_selected_team : -1;
         using Select = void (*)(ME_BRUSH*, void*, int);
-        reinterpret_cast<Select>(brush->table[slot / 4])(brush, nullptr, team);
+        method_table::Get<Select>(brush->table[slot / 4])(brush, nullptr, team);
     } else {
         constexpr unsigned slot = action == Action::Delete ? 0x70
                                 : action == Action::IncrementTeam ? 0xA0
                                 : action == Action::Copy ? 0xA4
                                 : action == Action::AllOverlays ? 0xB0 : 0xC8;
         using Command = void (*)(ME_BRUSH*, void*);
-        reinterpret_cast<Command>(brush->table[slot / 4])(brush, nullptr);
+        method_table::Get<Command>(brush->table[slot / 4])(brush, nullptr);
     }
 }
 
@@ -169,7 +170,7 @@ void initialize_default_row(ME_EDITOR_PREFIX*) {
         nullptr, &art.states[0], &art.states[1], &art.states[2], &art.states[3], &size);
     auto* item = reinterpret_cast<ScrollItem*>(row);
     map_editor.default_entity_row = item;
-    reinterpret_cast<ScrollItemInit>(item->vtable[1])(item, nullptr);
+    method_table::Get<ScrollItemInit>(item->vtable[1])(item, nullptr);
 }
 
 void add_heading(ME_EDITOR_PREFIX*, Layer* panel, const char* name, const char* title,
@@ -384,7 +385,7 @@ int SelectEntity(Object*, int event, Mouse*) {
     if (item) {
         auto* brush = &map_editor.object_brush.base;
         using SetMode = void (*)(ME_BRUSH*, void*, int);
-        reinterpret_cast<SetMode>(brush->table[0])(brush, nullptr, 1);
+        method_table::Get<SetMode>(brush->table[0])(brush, nullptr, 1);
     }
     return 0;
 }

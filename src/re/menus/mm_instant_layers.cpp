@@ -1,4 +1,5 @@
 #include "menus/mm_instant_layers.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_entry.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
@@ -68,7 +69,7 @@ void log_location(const char* file, int line) {
 
 template<class Function>
 std::uintptr_t address(Function function) {
-    return reinterpret_cast<std::uintptr_t>(function);
+    return method_table::Address(function);
 }
 
 void empty_object_operation(Layer*, void*) {}
@@ -84,7 +85,7 @@ const char* object_stat(Layer*, void*) {
 void forward_update(Layer*, void*, Layer** route, DesktopKey* key) {
     if (auto* target = *route) {
         using Update = void (*)(Layer*, void*, Layer**, DesktopKey*);
-        const auto update = reinterpret_cast<Update>(target->vtable[0x30 / 4]);
+        const auto update = method_table::Get<Update>(target->vtable[0x30 / 4]);
         update(target, nullptr, route - 1, key);
     }
 }
@@ -106,7 +107,7 @@ Layer* hit_test(Layer* layer, void*, const mm_instant_ui::Mouse* mouse) {
             && point.y >= rect.y && point.y < coordinate_end(rect.y, rect.height)
             && (child->flags & 0x4000U) != 0) {
             using HitTest = Layer* (*)(Layer*, void*, const mm_instant_ui::Mouse*);
-            const auto test = reinterpret_cast<HitTest>(child->vtable[0x38 / 4]);
+            const auto test = method_table::Get<HitTest>(child->vtable[0x38 / 4]);
             return test(child, nullptr, mouse);
         }
     }
@@ -239,7 +240,7 @@ const std::uintptr_t* static_label_box_vtable() {
 void redraw_static(StaticLabel* label) {
     if (mm_instant_ui::object_is_hidden(reinterpret_cast<mm_instant_ui::Object*>(label), nullptr)) return;
     using Draw = void (*)(StaticLabel*, void*, const NativeRect*);
-    reinterpret_cast<Draw>(label->base.vtable[0x20 / 4])(label, nullptr, nullptr);
+    method_table::Get<Draw>(label->base.vtable[0x20 / 4])(label, nullptr, nullptr);
 }
 
 void set_static_bitmap(StaticLabel* label, void*, const Bitmap* bitmap) {
@@ -403,9 +404,9 @@ void draw_layer_frame(Frame frame) {
 }
 
 template<class Fn>
-Fn popup_desktop_slot(std::size_t slot) {
+method_table::Method<Fn> popup_desktop_slot(std::size_t slot) {
     const auto* table = *reinterpret_cast<const std::uintptr_t* const*>(popup_desktop());
-    return reinterpret_cast<Fn>(table[slot / 4]);
+    return method_table::Get<Fn>(table[slot / 4]);
 }
 
 using SetDesktopKeys = void (*)(Desktop*, void*, DesktopKeyHandler);
@@ -440,7 +441,7 @@ void popup_draw(Popup* popup, void*, const NativeRect* clip) {
 void popup_keys(Popup* popup, void*, Layer** route, DesktopKey* key) {
     if (auto* child = *route) {
         using Update = void (*)(Layer*, void*, Layer**, DesktopKey*);
-        reinterpret_cast<Update>(child->vtable[0x30 / 4])(child, nullptr, route - 1, key);
+        method_table::Get<Update>(child->vtable[0x30 / 4])(child, nullptr, route - 1, key);
     }
     int slot;
     switch (key->scan) {
@@ -897,13 +898,13 @@ void DrawDynamicLabel(DynamicLabel* label, void*, const NativeRect*) {
 
 void InitializeDynamicLabel(DynamicLabel* label, void*) {
     using Init = void (*)(Bitmap*, void*);
-    reinterpret_cast<Init>(label->bitmap.rect.vtable[2])(&label->bitmap, nullptr);
+    method_table::Get<Init>(label->bitmap.rect.vtable[2])(&label->bitmap, nullptr);
 }
 
 void DynamicLabelObjectEvent(DynamicLabel* label, void*, Layer*, int event, mm_instant_ui::Mouse*) {
     if (event != 0xC) return;
     using Draw = void (*)(DynamicLabel*, void*, const NativeRect*);
-    reinterpret_cast<Draw>(label->base.vtable[0x20 / 4])(label, nullptr, nullptr);
+    method_table::Get<Draw>(label->base.vtable[0x20 / 4])(label, nullptr, nullptr);
 }
 
 DynamicLabel* DeleteDynamicLabel(DynamicLabel* label, void*, unsigned flags) {
@@ -956,7 +957,7 @@ void DrawStaticLabel(StaticLabel* label, void*, const NativeRect*) {
 
 void InitStaticLabel(StaticLabel* label, void*) {
     using Init = void (*)(Bitmap*, void*);
-    reinterpret_cast<Init>(label->bitmap.rect.vtable[2])(&label->bitmap, nullptr);
+    method_table::Get<Init>(label->bitmap.rect.vtable[2])(&label->bitmap, nullptr);
 }
 
 void SetStaticLabelText(StaticLabel* label, void*, const char* title) {
@@ -1049,7 +1050,7 @@ void DestroyBitmapList(BitmapList* list, void*) {
         entry->previous = nullptr;
         --list->count;
         using DeleteEntry = BitmapListEntry* (*)(BitmapListEntry*, void*, unsigned);
-        reinterpret_cast<DeleteEntry>(entry->vtable[0])(entry, nullptr, 1);
+        method_table::Get<DeleteEntry>(entry->vtable[0])(entry, nullptr, 1);
     }
 }
 
@@ -1232,7 +1233,7 @@ void DrawTILayer(Layer* layer, void*, const NativeRect* clip) {
 void InitializeTILayer(Layer* layer, void* edx) {
     auto* bitmap = &reinterpret_cast<BitmapLayer*>(layer)->bitmap;
     using InitBitmap = void (*)(Bitmap*, void*);
-    reinterpret_cast<InitBitmap>(bitmap->rect.vtable[2])(bitmap, edx);
+    method_table::Get<InitBitmap>(bitmap->rect.vtable[2])(bitmap, edx);
 }
 
 static Layer* initialize_popup(Layer* layer, const NativePoint* size, InterfaceFont* font, const char* heading) {

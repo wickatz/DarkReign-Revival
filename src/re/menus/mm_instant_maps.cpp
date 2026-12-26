@@ -1,4 +1,5 @@
 #include "menus/mm_instant_maps.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_chat_state.h"
 #include "menus/mm_instant_entry.h"
 #include "net/net_session.h"
@@ -234,7 +235,7 @@ int HighlightInstantMapRow(mm_instant_ui::Object*, int event, mm_instant_ui::Mou
     BrowseInstantScenario(&header, path);
     const auto set_label = [](mm_instant::StaticLabel* label, const char* string) {
         using SetText = void (*)(mm_instant::StaticLabel*, void*, const char*);
-        reinterpret_cast<SetText>(label->base.vtable[0x40 / 4])(label, nullptr, string);
+        method_table::Get<SetText>(label->base.vtable[0x40 / 4])(label, nullptr, string);
     };
     String label_text{};
     FormatInterfaceString(label_text, 0x19, original_data::str_006061A4, header.width, header.height);
@@ -244,7 +245,7 @@ int HighlightInstantMapRow(mm_instant_ui::Object*, int event, mm_instant_ui::Mou
     list->flags |= 0x200U;
     using Draw = void (*)(mm_instant::Layer*, void*, const NativeRect*);
     auto* popup = map_popup();
-    reinterpret_cast<Draw>(popup->vtable[0x20 / 4])(popup, nullptr, nullptr);
+    method_table::Get<Draw>(popup->vtable[0x20 / 4])(popup, nullptr, nullptr);
     DestroyString(&label_text);
     DestroyString(&selected_name);
     return 0;
@@ -316,7 +317,7 @@ void EnableInstantMapSelector() {
     auto* button = static_cast<mm_instant::TIButton*>(select_map_button());
     const auto* table = button->vtable;
     using Enable = void (*)(void*, void*);
-    reinterpret_cast<Enable>(table[0x0C / 4])(button, nullptr);
+    method_table::Get<Enable>(table[0x0C / 4])(button, nullptr);
 }
 
 bool BeginInstantMapSelection(int event) {

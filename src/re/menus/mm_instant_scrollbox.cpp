@@ -1,4 +1,5 @@
 #include "menus/mm_instant_scrollbox.h"
+#include "core/method_table.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include <cstdio>
@@ -58,12 +59,12 @@ Bitmap& background(Layer* layer) {
 
 template<class Fn>
 std::uintptr_t address(Fn fn) {
-    return reinterpret_cast<std::uintptr_t>(fn);
+    return method_table::Address(fn);
 }
 
 template<class Fn, class T>
-Fn slot(T& self, std::size_t offset) {
-    return reinterpret_cast<Fn>(self.vtable[offset / 4]);
+method_table::Method<Fn> slot(T& self, std::size_t offset) {
+    return method_table::Get<Fn>(self.vtable[offset / 4]);
 }
 
 using Table = std::array<std::uintptr_t, 31>;
@@ -185,10 +186,10 @@ void prepare_item(Layer* layer, ScrollItem* item) {
     // 005A1990/005A1AD0 cache the table before calling init, then call each
     // metric again only when it increases the cell dimensions.
     const auto* table = item->vtable;
-    reinterpret_cast<ScrollItemInit>(table[1])(item, nullptr);
-    const auto width = reinterpret_cast<ScrollItemMetric>(table[4]);
+    method_table::Get<ScrollItemInit>(table[1])(item, nullptr);
+    const auto width = method_table::Get<ScrollItemMetric>(table[4]);
     if (width(item, nullptr) > box.cell.x) box.cell.x = width(item, nullptr);
-    const auto height = reinterpret_cast<ScrollItemMetric>(table[3]);
+    const auto height = method_table::Get<ScrollItemMetric>(table[3]);
     if (height(item, nullptr) > box.cell.y) box.cell.y = height(item, nullptr);
     if (box.limit == box.items.count && box.items.first) {
         auto* first = box.items.first;
@@ -412,7 +413,7 @@ void ScrollBoxInit(Layer* layer, void*) {
 
 void TIScrollBoxInit(Layer* layer, void*) {
     auto& bitmap = background(layer);
-    reinterpret_cast<decltype(&InitializeBitmap)>(bitmap.rect.vtable[2])(&bitmap, nullptr);
+    method_table::Get<decltype(&InitializeBitmap)>(bitmap.rect.vtable[2])(&bitmap, nullptr);
     ScrollBoxInit(layer, nullptr);
 }
 

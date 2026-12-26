@@ -1,4 +1,5 @@
 #include "editor/me.h"
+#include "core/method_table.h"
 #include <cctype>
 #include <cstdlib>
 #ifdef _WIN32
@@ -93,14 +94,14 @@ int pointing_cursor(void*, void*) { return 0x22; }
 
 template<class Fn>
 void assign_slot(BrushTable& table, unsigned offset, Fn method) {
-    table[offset / 4] = reinterpret_cast<std::uintptr_t>(method);
+    table[offset / 4] = method_table::Address(method);
 }
 
 const BrushTable& base_brush_table() {
     // 005B26B0: all inherited empty slots have a distinct native stack ABI.
     static const auto table = [] {
         BrushTable result;
-        result.fill(reinterpret_cast<std::uintptr_t>(brush_no_action<>));
+        result.fill(method_table::Address(brush_no_action<>));
         assign_slot(result, 0x00, brush_call<&::dk::me_brush::NewState, void, int>);
         for (unsigned offset : {0x04U, 0x08U, 0x0CU}) assign_slot(result, offset, brush_false<>);
         assign_slot(result, 0x10, PaintingCursor);
@@ -257,8 +258,8 @@ void construct_object_brush(ME_OBJECT_BRUSH& brush, const BrushTable& table) {
     brush.flags &= ~1U;
 }
 
-Operation brush_method(ME_BRUSH* brush, unsigned slot) {
-    return reinterpret_cast<Operation>(brush->table[slot / 4]);
+method_table::Method<Operation> brush_method(ME_BRUSH* brush, unsigned slot) {
+    return method_table::Get<Operation>(brush->table[slot / 4]);
 }
 
 void brush_operations(unsigned slot) {
@@ -372,7 +373,7 @@ void InitializeSystem(ME_EDITOR_PREFIX* editor, void*) {
     Display_SetupRemapColours();
     Display_InitTerrainBuffer();
 
-    Operation init[std::size(kBrushes)];
+    method_table::Method<Operation> init[std::size(kBrushes)];
     for (std::size_t i = 0; i < std::size(kBrushes); ++i) {
         init[i] = brush_method(kBrushes[i], 0x3C);
         init[i](kBrushes[i], nullptr);
@@ -417,7 +418,7 @@ void Shutdown(ME_EDITOR_PREFIX* editor, void*) {
     ::dk::tactics_run_options.editor_active = 0;
     ::dk::g_editing_flags = 0;
 
-    Operation shutdown[std::size(kBrushes)];
+    method_table::Method<Operation> shutdown[std::size(kBrushes)];
     for (std::size_t i = 0; i < std::size(kBrushesShutdownFirst); ++i) {
         auto* brush = kBrushes[kBrushesShutdownFirst[i]];
         shutdown[i] = brush_method(brush, 0x40);
