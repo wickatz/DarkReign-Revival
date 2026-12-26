@@ -1,4 +1,5 @@
 #include "render/graph.h"
+#include "render/ui_canvas.h"
 #include "core/dk_data.h"
 #include "core/dk_globals.h"
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include "render/video.h"
 
 #include <algorithm>
+#include <vector>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -243,6 +245,12 @@ void Graph_PageUpdate() {
         TILE_BITMAP* cursor = nullptr;
         int x = 0, y = 0;
         ::dk::Mouse_Cursor(&cursor, &x, &y);
+        if (ui_canvas::Active()) {
+            double part_x = 0, part_y = 0;
+            ::dk::Mouse_CursorFraction(&part_x, &part_y);
+            ui_canvas::DrawCursor(x, y, part_x, part_y, cursor);
+        }
+        const ui_canvas::Suspend suspend;
         left = std::max(x, 0);
         top = std::max(y, 0);
         width = std::min(x + 32, backbuffer->width) - left;
@@ -254,6 +262,8 @@ void Graph_PageUpdate() {
     Video_BlitOffScreen();
     if (shown) {
         auto* backbuffer = Backbuf_GetBackbuffer();
+        if (ui_canvas::Active()) ui_canvas::RestoreCursor();
+        const ui_canvas::Suspend suspend;
         if (width > 0 && height > 0) Graph_BmpCopy(backbuffer, nullptr, nullptr, left, top, &cursor_background, 0, 0, width, height);
     }
     Video_FlipPages();
@@ -299,6 +309,7 @@ void Graph_BmpFilledBox(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip,
     if (!bitmap->pixels) assert_bitmap(0xFC, original_data::str_005F4668, original_data::str_005F4658);
     if (width <= 0) assert_bitmap(0xFD, original_data::str_005F4698, original_data::str_005F468C);
     if (height <= 0) assert_bitmap(0xFE, original_data::str_005F46C8, original_data::str_005F46BC);
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::Box(clip, x, y, width, height, color);
     auto right = std::min(x + width, bitmap->width);
     auto bottom = std::min(y + height, bitmap->height);
     x = std::max(x, 0);
@@ -320,6 +331,7 @@ void Graph_BmpPoint(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip,
                               GRAPH_DIRTY_GRID* dirty, int x, int y, int color) {
     if (!bitmap) assert_bitmap(0x26B, original_data::str_005F4754, original_data::str_005F474C);
     if (!bitmap->pixels) assert_bitmap(0x26C, original_data::str_005F4788, original_data::str_005F4778);
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::Box(clip, x, y, 1, 1, color);
     if (clip && (x < clip->x || x >= clip->x + clip->width || y < clip->y || y >= clip->y + clip->height)) return;
     if (x < 0 || x >= bitmap->width || y < 0 || y >= bitmap->height) return;
     bitmap->pixels[y * bitmap->width + x] = static_cast<std::uint8_t>(color);
@@ -404,6 +416,8 @@ void Graph_BmpLine(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip, GRAPH_DIRTY
                              int x1, int y1, int x2, int y2, int color) {
     if (!bitmap) assert_bitmap(0x239, original_data::str_005F46F4, original_data::str_005F46EC);
     if (!bitmap->pixels) assert_bitmap(0x23A, original_data::str_005F4728, original_data::str_005F4718);
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::Line(clip, x1, y1, x2, y2, color);
+    const ui_canvas::Suspend suspend;
     const int left = clip ? std::max(clip->x, 0) : 0;
     const int top = clip ? std::max(clip->y, 0) : 0;
     const int right = clip ? std::min(bitmap->width, clip->x + clip->width) : bitmap->width;
@@ -428,6 +442,8 @@ void Graph_BmpRemap(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip, GRAPH_DIRT
     x = std::max(x, 0);
     y = std::max(y, 0);
     if (right <= x || bottom <= y) return;
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::Remap(clip, x, y, right - x, bottom - y, colors);
+    const ui_canvas::Suspend suspend; // The remap reads the frame it writes.
     Graph_BmpCopyXlate(bitmap, clip, dirty, x, y, bitmap, x, y, right - x, bottom - y, colors);
 }
 
@@ -435,6 +451,8 @@ void Graph_BmpCopy(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GRAPH_DIRTY_G
                              int x, int y, const TILE_BITMAP* source, int sx, int sy, int width, int height) {
     copy_assertions.left_to_right.check(width >= 0);
     assert_blit_bitmaps(copy_assertions, dest, source);
+    if (ui_canvas::Mirrors(dest) && width > 0 && height > 0)
+        ui_canvas::Blit(clip, x, y, source, sx, sy, width, height, false, nullptr);
     clipped_blit(dest, clip, dirty, x, y, source, sx, sy, std::abs(width), std::abs(height),
                  width < 0, height < 0, copy_assertions, graph_bmpcopy);
 }
@@ -444,6 +462,8 @@ void Graph_BmpCopyXlate(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GRAPH_DI
                                   int width, int height, const std::uint8_t* colors) {
     copy_xlate_assertions.left_to_right.check(width >= 0);
     assert_blit_bitmaps(copy_xlate_assertions, dest, source);
+    if (ui_canvas::Mirrors(dest) && width > 0 && height > 0)
+        ui_canvas::Blit(clip, x, y, source, sx, sy, width, height, false, colors);
     clipped_blit(dest, clip, dirty, x, y, source, sx, sy, std::abs(width), std::abs(height),
                  width < 0, height < 0, copy_xlate_assertions, [colors](auto in, auto out, int ss, int ds, int w, int h) {
                      graph_bmpcopyxlate(in, out, ss, ds, w, h, colors);
@@ -456,6 +476,8 @@ void Graph_BmpOverlay(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GRAPH_DIRT
     if (width <= 0) assert_bitmap(0x755, original_data::str_005F537C, original_data::str_005F5370);
     if (height <= 0) assert_bitmap(0x756, original_data::str_005F53AC, original_data::str_005F53A0);
     overlay_assertions.left_to_right.check(width >= 0);
+    if (ui_canvas::Mirrors(dest) && width > 0 && height > 0)
+        ui_canvas::Blit(clip, x, y, source, sx, sy, width, height, true, nullptr);
     clipped_blit(dest, clip, dirty, x, y, source, sx, sy, std::abs(width), std::abs(height),
                  width < 0, height < 0, overlay_assertions, graph_bmpoverlay);
 }
@@ -469,6 +491,8 @@ void Graph_BmpOverlayXlate(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GRAPH
     }
     if (width <= 0) assert_bitmap(0x7CF, original_data::str_005F5640, original_data::str_005F5634);
     if (height <= 0) assert_bitmap(0x7D0, original_data::str_005F5670, original_data::str_005F5664);
+    if (ui_canvas::Mirrors(dest) && width > 0 && height > 0)
+        ui_canvas::Blit(clip, x, y, source, sx, sy, width, height, true, colors);
     clipped_blit(dest, clip, dirty, x, y, source, sx, sy, width, height, false, false, overlay_xlate_assertions,
                  [colors](auto in, auto out, int ss, int ds, int w, int h) {
                      graph_bmpoverlayxlate(out, in, w, h, ds, ss, colors);
@@ -552,6 +576,7 @@ void Graph_BmpRadar(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GRAPH_DIRTY_
     if (right <= clipped_x || bottom <= clipped_y) return;
     const auto pos = std::clamp(static_cast<std::int32_t>(static_cast<std::uint32_t>(sweep) * 255U) >> 16, 0, 255);
     const auto* table = radar_sweep_colors + 256 - pos;
+    if (ui_canvas::Mirrors(dest)) ui_canvas::Radar(clip, x, y, source, width, height, table);
     const int columns = right - clipped_x;
     graph_bmpradarremap(source->pixels + (clipped_y - y) * source->width + clipped_x - x,
                         dest->pixels + clipped_y * dest->width + clipped_x, columns, bottom - clipped_y,
@@ -581,6 +606,8 @@ void Graph_BmpCircle(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip,
     if (!bitmap) assert_bitmap(0x2B4, original_data::str_005F47B4, original_data::str_005F47AC);
     if (!bitmap->pixels) assert_bitmap(0x2B5, original_data::str_005F47E8, original_data::str_005F47D8);
     if (!clip) assert_bitmap(0x2B6, original_data::str_005F4814, original_data::str_005F480C);
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::Circle(clip, x, y, radius, color);
+    const ui_canvas::Suspend suspend;
     if (radius >= 512) {
         Graph_BmpCircleBresenham(bitmap, clip, dirty, x, y, radius, color);
         return;
@@ -669,6 +696,7 @@ void Graph_BmpRemapTriangle(TILE_BITMAP* bitmap, const GRAPH_CLIP_RECT* clip, GR
                                        int x, int y, int width, int height, const std::uint8_t* colors) {
     if (!height) assert_bitmap(0x4D2, original_data::str_005F4A24, original_data::str_005F4A18);
     if (!width) assert_bitmap(0x4D3, original_data::str_005F4A54, original_data::str_005F4A48);
+    if (ui_canvas::Mirrors(bitmap)) ui_canvas::RemapTriangle(clip, x, y, width, height, colors);
     int left = width < 0 ? x + width + 1 : x;
     int right = width < 0 ? x : x + width - 1;
     const int y_step = height < 0 ? -1 : 1;
@@ -816,6 +844,23 @@ void Graph_BmpRleSpriteRender(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GR
     if (!colors || (reinterpret_cast<std::uintptr_t>(colors) & 255U)) assert_bitmap(0x83E, original_data::str_005F5848, original_data::str_005F5814);
     if (width <= 0) assert_bitmap(0x841, original_data::str_005F5878, original_data::str_005F586C);
     if (height <= 0) assert_bitmap(0x842, original_data::str_005F58A8, original_data::str_005F589C);
+    if (ui_canvas::Mirrors(dest)) {
+        // Render onto two backgrounds; pixels that agree belong to the sprite.
+        static std::vector<std::uint8_t> on_black, on_white;
+        const auto size = static_cast<std::size_t>(width) * height;
+        on_black.assign(size, 0);
+        on_white.assign(size, 255);
+        const ui_canvas::Suspend suspend;
+        TILE_BITMAP black{on_black.data(), 1, width, height}, white{on_white.data(), 1, width, height};
+        Graph_BmpRleSpriteRender(&black, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, effect);
+        Graph_BmpRleSpriteRender(&white, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, effect);
+        const auto opaque_black = static_cast<std::uint8_t>(ui_canvas::OpaqueBlack());
+        for (std::size_t i = 0; i < size; ++i) {
+            if (on_black[i] != on_white[i]) on_black[i] = 0;
+            else if (!on_black[i]) on_black[i] = opaque_black;
+        }
+        ui_canvas::Blit(clip, x, y, &black, 0, 0, width, height, true, nullptr);
+    }
     const int left = clip ? std::max(clip->x, 0) : 0;
     const int top = clip ? std::max(clip->y, 0) : 0;
     const int right = std::min(x + width, clip ? std::min(dest->width, clip->x + clip->width) : dest->width);

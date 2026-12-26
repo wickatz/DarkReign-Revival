@@ -50,6 +50,8 @@ void Video_SetControllerEventCallback(void (*callback)(const SDL_Event&));
 void Video_SetDynamicGameplayMode(bool enabled);
 void Video_SetLiveResizeCallback(VideoLiveResizeCallback callback);
 bool Video_DynamicGameplayMode() noexcept;
+// Full-resolution interface: see render/ui_canvas.h.
+void Video_CursorFraction(double* x, double* y) noexcept;
 bool Video_ResizeFrame(int width, int height);
 bool Video_PollGameplayResize(int* out_width, int* out_height);
 

@@ -121,6 +121,7 @@ void RefreshSharedConsumers() {
     map_redraw_pending = view_redraw_initial;
     g_string_allocation_quantum = menu_string_quantum_initial;
     igi_viewport = std::bit_cast<GRAPH_CLIP_RECT>(igi_viewport_bounds);
+    igi_interface_viewport = igi_viewport;
     map_scratch_bitmap = {map_scratch_pixels, static_cast<std::uint32_t>(scratch_bitmap_dimensions[0]),
         scratch_bitmap_dimensions[1], scratch_bitmap_dimensions[2]};
     path_parent_steps = std::bit_cast<std::array<PATH_POINT, 8>>(path_neighbor_offsets_initial);

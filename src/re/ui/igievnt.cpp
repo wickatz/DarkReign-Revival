@@ -71,6 +71,7 @@
 #include "sim/unitmove.h"
 #include "core/utils.h"
 #include "render/video.h"
+#include "render/ui_canvas.h"
 
 #include <algorithm>
 #include <array>
@@ -1587,7 +1588,8 @@ void IGI_ScreenShot(int full_map) {
     if (!full_map) {
         print(filename, original_data::str_005F8D30, sequence);
         Graph_PaletteGet(palette, 0, 256);
-        Graph_SavePCX(filename, Backbuf_GetBackbuffer(), palette);
+        const auto frame = ui_canvas::Frame();
+        Graph_SavePCX(filename, &frame, palette);
         std_message(23);
         return;
     }
@@ -1618,7 +1620,8 @@ void IGI_ScreenShot(int full_map) {
                     print(label, original_data::str_005F8CFC, ::dk::scenario_paths.name);
                     IGI_BoxedText(20, 42, label);
                 }
-                Graph_BmpCopy(&bitmap, nullptr, nullptr, x, y, Backbuf_GetBackbuffer(),
+                const auto frame = ui_canvas::MapFrame();
+                Graph_BmpCopy(&bitmap, nullptr, nullptr, x, y, &frame,
                               source_x, source_y,
                               last_column ? remainder_x : span_x, last_row ? remainder_y : span_y);
             }

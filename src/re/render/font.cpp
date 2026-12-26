@@ -11,6 +11,7 @@
 
 #include "render/backbuf.h"
 #include "render/graph.h"
+#include "render/ui_canvas.h"
 #include "core/mlstring.h"
 #include "core/utils.h"
 
@@ -572,14 +573,21 @@ void Font_XPrint(int x, int y, const char* string, int width_limit, int index,
     Graph_BmpCreate(&sheet, font.width, font.height, font.pixels);
     Graph_BmpCreate(&buffer, width, font.height, print_buffer());
     const int stop = width_limit ? std::min(width_limit, width) : width;
-    int position = 0;
+    int position = 0, printed = 0;
     for (auto* glyph = reinterpret_cast<const std::uint8_t*>(string); *glyph; ++glyph) {
         const int glyph_width = font.widths[*glyph];
         if (position + glyph_width > stop) break;
         Graph_BmpCopy(&buffer, nullptr, nullptr, position, 0, &sheet, font.offsets[*glyph], 0, glyph_width, font.height - 1);
         position += glyph_width;
+        ++printed;
     }
-    if (colors) Graph_BmpOverlayXlate(dest, clip, font_dirty(), x, y, &buffer, 0, 0, width, font.height, colors);
+    if (!colors) return;
+    if (ui_canvas::Mirrors(dest) && ui_canvas::Text(clip, x, y, string, printed, position, index, colors)) {
+        const ui_canvas::Suspend suspend;
+        Graph_BmpOverlayXlate(dest, clip, font_dirty(), x, y, &buffer, 0, 0, width, font.height, colors);
+        return;
+    }
+    Graph_BmpOverlayXlate(dest, clip, font_dirty(), x, y, &buffer, 0, 0, width, font.height, colors);
 }
 
 int Font_Height(int index) {

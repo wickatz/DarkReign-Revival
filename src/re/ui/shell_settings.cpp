@@ -46,7 +46,7 @@ constexpr int min_brightness = 1, default_brightness = 8, max_brightness = 9;
 
 enum class Tab { Gameplay, Audio, Display };
 enum GameplayRow { speed_row, scroll_row, edge_scroll_row, mouse_capture_row, background_row, gameplay_rows };
-enum DisplayRow { resolution_row, mode_row, screen_row, scale_row, filter_row, brightness_row, display_rows };
+enum DisplayRow { resolution_row, mode_row, screen_row, ui_scale_row, scale_row, filter_row, brightness_row, display_rows };
 static_assert(static_cast<int>(gameplay_rows) <= static_cast<int>(display_rows));
 
 struct Bounds { int x, y, width, height; };
@@ -261,6 +261,15 @@ void step_row(int row, int direction) {
         display.scale = next_scale;
         break;
     }
+    case ui_scale_row: {
+        // AUTO, then steps up to the largest size this window can hold.
+        const int largest = sdl_video::FitUiScale(sdl_video::max_ui_scale, display.resolution);
+        if (display.ui_scale == 0) display.ui_scale = direction > 0 ? sdl_video::min_ui_scale : 0;
+        else display.ui_scale += direction * sdl_video::ui_scale_step;
+        if (display.ui_scale < sdl_video::min_ui_scale) display.ui_scale = 0;
+        display.ui_scale = std::min(display.ui_scale, largest);
+        break;
+    }
     case filter_row:
         display.filter = sdl_video::CycleScalingFilter(display.filter, direction > 0);
         break;
@@ -447,7 +456,7 @@ void draw_settings() {
     centered(settings.tab == Tab::Display ? 11 : 10, 466, 80, "DISPLAY");
     constexpr const char* gameplay[] = {"GAME SPEED", "SCROLL SPEED", "EDGE SCROLL", "MOUSE CAPTURE", "RUN IN BACKGROUND"};
     constexpr const char* audio[] = {"SOUND EFFECTS", "MUSIC"};
-    constexpr const char* display[] = {"RESOLUTION", "DISPLAY MODE", "SCREEN", "SCALE", "SCALING FILTER", "BRIGHTNESS"};
+    constexpr const char* display[] = {"RESOLUTION", "DISPLAY MODE", "SCREEN", "INTERFACE SIZE", "MAP ZOOM", "SCALING FILTER", "BRIGHTNESS"};
     for (int row = 0; row < settings.row_count(); ++row) {
         char value[64]{};
         if (settings.tab == Tab::Audio) {
@@ -486,6 +495,9 @@ void draw_settings() {
             } else {
                 std::snprintf(value, sizeof value, "Screen unavailable");
             }
+        } else if (row == ui_scale_row) {
+            const int size = sdl_video::FitUiScale(choice.ui_scale, choice.resolution);
+            std::snprintf(value, sizeof value, choice.ui_scale ? "%d%%" : "AUTO (%d%%)", size);
         } else if (row == scale_row) {
             std::snprintf(value, sizeof value, "%dx", choice.scale);
         } else if (row == brightness_row) {

@@ -281,6 +281,7 @@ inline int g_mapgrid_height{};
 inline int g_mapgrid_extents[5]{};
 inline GRAPH_DIRTY_GRID* map_dirty_grid{};
 inline auto igi_viewport = std::bit_cast<GRAPH_CLIP_RECT>(original_data::igi_viewport_bounds);
+inline auto igi_interface_viewport = igi_viewport; // The same area in interface coordinates.
 inline const GRAPH_CLIP_RECT* map_clip_rectangle{&igi_viewport};
 // The wide effect lookup reads beyond the shade rows into the low blend plane.
 inline constexpr std::size_t shade_palette_bytes = 0x4100;

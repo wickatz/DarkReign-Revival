@@ -110,6 +110,7 @@
 #include "sim/unitproc.h"
 #include "core/utils.h"
 #include "render/video.h"
+#include "render/ui_canvas.h"
 #include "render/vortex.h"
 #include "sim/weapon.h"
 
@@ -1089,16 +1090,27 @@ namespace {
 
 bool live_resize_redraw = false;
 
+// The battlefield has a frame of its own when the interface is scaled separately.
+int dirty_width() { return std::max(Video_OffScreenXSize(), ui_canvas::MapFrameWidth()); }
+int dirty_height() { return std::max(Video_OffScreenYSize(), ui_canvas::MapFrameHeight()); }
+
+void apply_map_viewport(const GameplayLayout& layout) {
+    const auto map = ui_canvas::Active()
+        ? ComputeGameplayLayout(ui_canvas::MapFrameWidth(), ui_canvas::MapFrameHeight()) : layout;
+    igi_interface_viewport = GameplayViewportRect(layout);
+    igi_viewport = GameplayViewportRect(map);
+    Map_SetViewportSize(map.view_w, map.view_h);
+}
+
 bool apply_gameplay_viewport_resize(int new_w, int new_h) {
     if (!Video_ResizeFrame(new_w, new_h)) return false;
     Backbuf_SyncToVideo();
-    if (map_dirty_grid && !Graph_DirtyGridResize(map_dirty_grid, Video_OffScreenXSize(), Video_OffScreenYSize())) {
+    if (map_dirty_grid && !Graph_DirtyGridResize(map_dirty_grid, dirty_width(), dirty_height())) {
         Error_ReportAt(__FILE__, __LINE__, 3, "Could not resize the gameplay dirty grid.");
     }
     const auto layout = ComputeGameplayLayout(Video_OffScreenXSize(), Video_OffScreenYSize());
     Font_SetClip(0, 0, layout.frame_w, layout.frame_h);
-    igi_viewport = GameplayViewportRect(layout);
-    Map_SetViewportSize(layout.view_w, layout.view_h);
+    apply_map_viewport(layout);
     IGI_ApplyLayout(layout);
     Mouse_SetBounds(0, 0, layout.frame_w - 1, layout.frame_h - 1);
     IGI_SetUpdateForEntireScreen();
@@ -1111,7 +1123,7 @@ void Tactics_MainGameLoop() {
     struct GameplayFrameScope {
         static void Sync(int width, int height) {
             Backbuf_SyncToVideo();
-            if (map_dirty_grid && !Graph_DirtyGridResize(map_dirty_grid, width, height)) {
+            if (map_dirty_grid && !Graph_DirtyGridResize(map_dirty_grid, std::max(width, dirty_width()), std::max(height, dirty_height()))) {
                 Error_ReportAt(__FILE__, __LINE__, 3, "Could not resize the gameplay dirty grid.");
             }
             Mouse_SetBounds(0, 0, width - 1, height - 1);
@@ -1126,7 +1138,7 @@ void Tactics_MainGameLoop() {
             Video_SetDynamicGameplayMode(false);
             Sync(640, 480);
             Font_SetClip(0, 0, 640, 480);
-            igi_viewport = {0, 32, 448, 448};
+            igi_viewport = igi_interface_viewport = {0, 32, 448, 448};
             Map_SetViewportSize(448, 448);
         }
     } gameplay_frame;
@@ -1153,8 +1165,7 @@ void Tactics_MainGameLoop() {
     const auto layout = ComputeGameplayLayout(Video_OffScreenXSize(), Video_OffScreenYSize());
     GameplayFrameScope::Sync(layout.frame_w, layout.frame_h);
     Font_SetClip(0, 0, layout.frame_w, layout.frame_h);
-    igi_viewport = GameplayViewportRect(layout);
-    Map_SetViewportSize(layout.view_w, layout.view_h);
+    apply_map_viewport(layout);
     IGI_ApplyLayout(layout);
     IGI_SetUpdateForEntireScreen();
     standalone_startup_stage("Tactics_MainGameLoop: scenario initialized");

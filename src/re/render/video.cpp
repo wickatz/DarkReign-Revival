@@ -1,4 +1,5 @@
 #include "render/video.h"
+#include "render/ui_canvas.h"
 #include "render/video_display.h"
 #ifdef DARKREIGN_PORTMASTER
 #include "platform/handheld_input.h"
@@ -31,6 +32,7 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -122,6 +124,13 @@ struct SdlState {
     int display_index = -1;
     int preferred_scale = 1;
     int display_scale = 1;
+    int ui_scale = 0;
+    int canvas_width = 0; // Zero while frames are shown directly.
+    int canvas_height = 0;
+    int canvas_map_scale = 1;
+    bool canvas_smooth = false;
+    double cursor_fraction_x = 0;
+    double cursor_fraction_y = 0;
     sdl_video::ScalingFilter scaling_filter = sdl_video::ScalingFilter::Off;
     sdl_video::DisplaySettings windowed_settings;
     std::atomic<bool> mouse_released{false};
@@ -148,6 +157,8 @@ struct SdlState {
     std::vector<std::uint8_t> offscreen_buffer;
     std::vector<std::uint8_t> back_buffer;
     std::vector<std::uint8_t> primary_buffer;
+    std::vector<std::uint8_t> canvas_back;
+    std::vector<std::uint8_t> canvas_front;
     std::vector<std::uint32_t> rgba_buffer;
     std::array<std::uint32_t, 256> palette_argb{};
     bool palette_dirty = true;
@@ -413,7 +424,23 @@ void update_cursor_visibility(bool focused) {
     SDL_ShowCursor(show_system_cursor ? SDL_ENABLE : SDL_DISABLE);
 }
 
+// The in-game interface is drawn at the window's resolution, with its size
+// independent of the battlefield zoom.
+bool canvas_supported(int drawable_w, int drawable_h) noexcept {
+#ifdef DARKREIGN_PORTMASTER
+    (void)drawable_w; (void)drawable_h;
+    return false;
+#else
+    return g_sdl.offscreen_depth == 8 && drawable_w >= 640 && drawable_h >= 480;
+#endif
+}
+
 std::pair<int, int> gameplay_frame_size_for_drawable(int drawable_w, int drawable_h) noexcept {
+    if (canvas_supported(drawable_w, drawable_h)) {
+        const double scale = sdl_video::FitUiScale(g_sdl.ui_scale, {drawable_w, drawable_h}) / 100.0;
+        return {std::max(640, static_cast<int>(std::lround(drawable_w / scale))),
+                std::max(480, static_cast<int>(std::lround(drawable_h / scale)))};
+    }
     const int scale = g_sdl.display_scale;
     return {
         (std::max)(640, drawable_w / scale),
@@ -437,7 +464,9 @@ bool update_window_rect_locked() {
         ? video_gl::Viewport{0, 0, drawable_w, drawable_h}
         : video_gl::FitViewport(frame_w, frame_h, drawable_w, drawable_h);
 #else
-    const auto viewport = video_gl::FitViewport(frame_w, frame_h, drawable_w, drawable_h);
+    const auto viewport = g_sdl.canvas_width == drawable_w && g_sdl.canvas_height == drawable_h
+        ? video_gl::Viewport{0, 0, drawable_w, drawable_h}
+        : video_gl::FitViewport(frame_w, frame_h, drawable_w, drawable_h);
 #endif
     if (!viewport.w || !viewport.h) return false;
     if (g_sdl.drawable_width != drawable_w || g_sdl.drawable_height != drawable_h) {
@@ -539,6 +568,16 @@ BOOL WINAPI get_uncaptured_cursor_position(POINT* point) {
     const auto& viewport = g_sdl.cursor_viewport;
     if (g_sdl.frame_width > 0 && g_sdl.frame_height > 0 &&
         viewport.right > viewport.left && viewport.bottom > viewport.top) {
+        if (g_sdl.canvas_width) {
+            // Keep the part of a pixel so the full-resolution cursor moves smoothly.
+            const double x = static_cast<double>(point->x - viewport.left) * g_sdl.frame_width / (viewport.right - viewport.left);
+            const double y = static_cast<double>(point->y - viewport.top) * g_sdl.frame_height / (viewport.bottom - viewport.top);
+            point->x = static_cast<decltype(point->x)>(std::floor(x));
+            point->y = static_cast<decltype(point->x)>(std::floor(y));
+            g_sdl.cursor_fraction_x = x - std::floor(x);
+            g_sdl.cursor_fraction_y = y - std::floor(y);
+            return TRUE;
+        }
         point->x = MulDiv(point->x - viewport.left, g_sdl.frame_width, viewport.right - viewport.left);
         point->y = MulDiv(point->y - viewport.top, g_sdl.frame_height, viewport.bottom - viewport.top);
     }
@@ -587,7 +626,7 @@ bool present_locked(bool pace_flip, std::string* error = nullptr) {
     auto* detail = error;
     if (!detail && !g_sdl.first_frame_presented) detail = &g_sdl.startup_present_error;
     const bool drawn = indexed
-        ? g_sdl.presenter.DrawIndexed(g_sdl.primary_buffer.data(), g_sdl.palette_argb.data(),
+        ? g_sdl.presenter.DrawIndexed(g_sdl.canvas_width ? g_sdl.canvas_front.data() : g_sdl.primary_buffer.data(), g_sdl.palette_argb.data(),
                                       g_sdl.palette_dirty, g_sdl.viewport, g_sdl.drawable_height, detail)
         : g_sdl.presenter.Draw(g_sdl.rgba_buffer.data(), g_sdl.viewport, g_sdl.drawable_height, detail);
     if (indexed && drawn) g_sdl.palette_dirty = false;
@@ -638,6 +677,7 @@ DisplaySettings current_display_settings() {
     result.screen = window_display();
     result.mode = window_mode();
     result.scale = g_sdl.display_scale;
+    result.ui_scale = g_sdl.ui_scale;
     result.filter = g_sdl.scaling_filter;
     return result;
 }
@@ -674,6 +714,13 @@ void fit_window_to_display(bool contain_position, bool center_position = false) 
     g_sdl.display_scale = sdl_video::FitScale(g_sdl.preferred_scale, capacity);
 }
 
+bool gameplay_frame_stale(int w, int h, int drawable_w, int drawable_h) {
+    if (w != g_sdl.frame_width || h != g_sdl.frame_height) return true;
+    return g_sdl.canvas_width && (g_sdl.canvas_width != drawable_w || g_sdl.canvas_height != drawable_h ||
+                                  g_sdl.canvas_map_scale != g_sdl.display_scale ||
+                                  g_sdl.canvas_smooth != (g_sdl.scaling_filter != ScalingFilter::Off));
+}
+
 void queue_gameplay_resize() {
     if (!g_sdl.dynamic_gameplay_mode) return;
     int dw{}, dh{};
@@ -681,7 +728,7 @@ void queue_gameplay_resize() {
     const auto [target_w, target_h] = gameplay_frame_size_for_drawable(dw, dh);
     g_sdl.pending_gameplay_width = target_w;
     g_sdl.pending_gameplay_height = target_h;
-    g_sdl.gameplay_resize_pending = target_w != g_sdl.frame_width || target_h != g_sdl.frame_height;
+    g_sdl.gameplay_resize_pending = gameplay_frame_stale(target_w, target_h, dw, dh);
 }
 
 #ifdef _WIN32
@@ -715,7 +762,7 @@ LRESULT CALLBACK video_window_proc(HWND window, UINT message, WPARAM wparam, LPA
             int dw{}, dh{};
             SDL_GL_GetDrawableSize(g_sdl.window, &dw, &dh);
             const auto [target_w, target_h] = gameplay_frame_size_for_drawable(dw, dh);
-            if (target_w != g_sdl.frame_width || target_h != g_sdl.frame_height) {
+            if (gameplay_frame_stale(target_w, target_h, dw, dh)) {
                 const LiveResizeGuard guard;
                 g_sdl.live_resize_callback(target_w, target_h);
                 std::lock_guard<std::mutex> lock(g_sdl.mutex);
@@ -799,9 +846,25 @@ LRESULT CALLBACK video_window_proc(HWND window, UINT message, WPARAM wparam, LPA
 }
 #endif
 
+// Frames written straight to the primary buffer have no full-resolution version.
+void expand_primary_to_canvas_locked() {
+    if (!g_sdl.canvas_width || g_sdl.primary_buffer.empty()) return;
+    for (int y = 0; y < g_sdl.canvas_height; ++y) {
+        const auto* in = g_sdl.primary_buffer.data() +
+            static_cast<std::size_t>(static_cast<std::int64_t>(y) * g_sdl.frame_height / g_sdl.canvas_height) * g_sdl.frame_pitch;
+        auto* out = g_sdl.canvas_front.data() + static_cast<std::size_t>(y) * g_sdl.canvas_width;
+        for (int x = 0; x < g_sdl.canvas_width; ++x)
+            out[x] = in[static_cast<std::int64_t>(x) * g_sdl.frame_width / g_sdl.canvas_width];
+    }
+}
+
 void convert_primary_to_rgba_locked() {
     if (use_gpu_indexed_locked() || g_sdl.rgba_buffer.empty() || g_sdl.primary_buffer.empty()) return;
-    if (g_sdl.offscreen_depth == 8) {
+    if (g_sdl.canvas_width) {
+        Video_ConvertIndexedToArgb(g_sdl.rgba_buffer.data(), g_sdl.canvas_front.data(),
+                                   g_sdl.canvas_width, g_sdl.canvas_height, g_sdl.canvas_width,
+                                   g_sdl.palette_argb.data());
+    } else if (g_sdl.offscreen_depth == 8) {
         Video_ConvertIndexedToArgb(g_sdl.rgba_buffer.data(), g_sdl.primary_buffer.data(),
                                    g_sdl.frame_width, g_sdl.frame_height, g_sdl.frame_pitch,
                                    g_sdl.palette_argb.data());
@@ -824,6 +887,9 @@ void convert_primary_to_rgba_locked() {
     }
 }
 
+int output_width() { return g_sdl.canvas_width ? g_sdl.canvas_width : g_sdl.frame_width; }
+int output_height() { return g_sdl.canvas_width ? g_sdl.canvas_height : g_sdl.frame_height; }
+
 bool set_scaling_filter_locked(ScalingFilter filter, std::string& error) {
     const auto previous = g_sdl.scaling_filter;
     if (filter == previous) return true;
@@ -844,13 +910,13 @@ bool set_scaling_filter_locked(ScalingFilter filter, std::string& error) {
         std::vector<std::uint32_t> rgba;
         if (!indexed && g_sdl.rgba_buffer.empty()) {
             try {
-                rgba.resize(static_cast<std::size_t>(g_sdl.frame_width) * g_sdl.frame_height);
+                rgba.resize(static_cast<std::size_t>(output_width()) * output_height());
             } catch (const std::bad_alloc&) {
                 error = "Could not allocate the RGBA frame buffer";
                 return restore_previous();
             }
         }
-        if (!allocate_output_texture(g_sdl.frame_width, g_sdl.frame_height, filter, error)) {
+        if (!allocate_output_texture(output_width(), output_height(), filter, error)) {
             return restore_previous();
         }
         if (!rgba.empty() || indexed) g_sdl.rgba_buffer.swap(rgba);
@@ -893,6 +959,10 @@ void report_video_failure(HWND window, const std::string& detail) {
 
 void release_frame_locked() {
     g_sdl.presenter.ReleaseFrame();
+    ui_canvas::Disable();
+    g_sdl.canvas_width = g_sdl.canvas_height = 0;
+    g_sdl.canvas_back.clear();
+    g_sdl.canvas_front.clear();
     g_sdl.offscreen_buffer.clear();
     g_sdl.back_buffer.clear();
     g_sdl.primary_buffer.clear();
@@ -1120,7 +1190,7 @@ HWND__* Video_CreateWindow(HINSTANCE__* instance, const char* class_name, const 
     g_sdl.preferred_scale = scale;
     g_sdl.scaling_filter = ScalingFilter::Off;
     g_sdl.windowed_settings = {initial, cfg.borderless ? DisplayMode::Borderless : DisplayMode::Windowed,
-                              scale, window_display()};
+                              scale, 0, window_display()};
 
 #ifdef _WIN32
     SDL_SysWMinfo wm{};
@@ -1254,6 +1324,7 @@ int flip_pages_locked() {
         return E_FAIL;
     }
     g_sdl.primary_buffer.swap(g_sdl.back_buffer);
+    g_sdl.canvas_front.swap(g_sdl.canvas_back);
     convert_primary_to_rgba_locked();
     present_locked(true);
     video_error() = 0;
@@ -1437,6 +1508,7 @@ bool ApplyDisplaySettings(DisplaySettings settings) {
             g_sdl.windowed_settings = previous;
         const auto actual = current_display_settings();
         g_sdl.preferred_scale = FitScale(settings.scale, actual.resolution);
+        g_sdl.ui_scale = settings.ui_scale;
     } else {
         SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Could not apply display settings: %s",
                     error.empty() ? SDL_GetError() : error.c_str());
@@ -1468,6 +1540,12 @@ void Video_ToggleFullscreen() {
         next.resolution = {desktop.w, desktop.h};
     }
     sdl_video::ApplyDisplaySettings(next);
+}
+
+void Video_CursorFraction(double* x, double* y) noexcept {
+    std::lock_guard<std::mutex> lock(g_sdl.mutex);
+    *x = g_sdl.cursor_fraction_x;
+    *y = g_sdl.cursor_fraction_y;
 }
 
 void Video_ServicePendingPresent() {
@@ -1773,18 +1851,25 @@ bool Video_ResizeFrame(int w, int h) {
     if (!g_sdl.window || !initialized()) return false;
     w = (std::max)(640, w);
     h = (std::max)(480, h);
-    if (w == g_sdl.frame_width && h == g_sdl.frame_height) return true;
+    int canvas_w{}, canvas_h{};
+    if (g_sdl.dynamic_gameplay_mode) {
+        SDL_GL_GetDrawableSize(g_sdl.window, &canvas_w, &canvas_h);
+        if (!canvas_supported(canvas_w, canvas_h)) canvas_w = canvas_h = 0;
+    }
+    if (canvas_w ? g_sdl.canvas_width && !gameplay_frame_stale(w, h, canvas_w, canvas_h)
+                 : !g_sdl.canvas_width && w == g_sdl.frame_width && h == g_sdl.frame_height) return true;
+    const int out_w = canvas_w ? canvas_w : w, out_h = canvas_w ? canvas_h : h;
 
     const int bytes_per_pixel = g_sdl.offscreen_depth / 8;
     if (w > (std::numeric_limits<int>::max)() / bytes_per_pixel) return false;
     const int new_pitch = w * bytes_per_pixel;
     const auto rows = static_cast<std::size_t>(h);
     const bool indexed = use_gpu_indexed_locked();
-    if (rows > g_sdl.rgba_buffer.max_size() / w ||
+    if (static_cast<std::size_t>(out_h) > g_sdl.rgba_buffer.max_size() / out_w ||
         rows > g_sdl.offscreen_buffer.max_size() / new_pitch) return false;
 
     // Prepare the CPU buffers before replacing the current frame texture.
-    std::vector<std::uint8_t> offscreen, back, primary;
+    std::vector<std::uint8_t> offscreen, back, primary, canvas_back, canvas_front;
     std::vector<std::uint32_t> rgba;
     try {
         const auto surface_bytes = static_cast<std::size_t>(new_pitch) * rows;
@@ -1793,14 +1878,25 @@ bool Video_ResizeFrame(int w, int h) {
         primary.resize(surface_bytes);
         if (!indexed) {
             const auto clear_color = g_sdl.offscreen_depth == 8 ? g_sdl.palette_argb[0] : 0xFF000000U;
-            rgba.assign(static_cast<std::size_t>(w) * rows, clear_color);
+            rgba.assign(static_cast<std::size_t>(out_w) * out_h, clear_color);
         }
+        canvas_back.resize(static_cast<std::size_t>(canvas_w) * canvas_h);
+        canvas_front.resize(static_cast<std::size_t>(canvas_w) * canvas_h);
     } catch (const std::bad_alloc&) {
         return false;
     }
 
     std::string error;
-    if (!allocate_output_texture(w, h, g_sdl.scaling_filter, error)) return false;
+    if (!allocate_output_texture(out_w, out_h, g_sdl.scaling_filter, error)) return false;
+    const bool smooth = g_sdl.scaling_filter != ScalingFilter::Off;
+    ui_canvas::Disable();
+    if (canvas_w && !ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth)) return false;
+    g_sdl.canvas_width = canvas_w;
+    g_sdl.canvas_height = canvas_h;
+    g_sdl.canvas_map_scale = g_sdl.display_scale;
+    g_sdl.canvas_smooth = smooth;
+    g_sdl.canvas_back.swap(canvas_back);
+    g_sdl.canvas_front.swap(canvas_front);
 
     g_sdl.offscreen_buffer.swap(offscreen);
     g_sdl.back_buffer.swap(back);
@@ -1941,6 +2037,7 @@ int Video_BlitOffScreen() {
         return E_FAIL;
     }
     std::memcpy(g_sdl.back_buffer.data(), g_sdl.offscreen_buffer.data(), g_sdl.offscreen_buffer.size());
+    if (g_sdl.canvas_width) std::memcpy(g_sdl.canvas_back.data(), ui_canvas::Pixels(), g_sdl.canvas_back.size());
     video_error() = 0;
     return 0;
 }
@@ -2002,6 +2099,7 @@ void Video_ClearPrimary() {
     std::lock_guard<std::mutex> lock(g_sdl.mutex);
     if (g_sdl.primary_buffer.empty()) return;
     std::memset(g_sdl.primary_buffer.data(), 0, g_sdl.primary_buffer.size());
+    expand_primary_to_canvas_locked();
     if (!use_gpu_indexed_locked() && !g_sdl.rgba_buffer.empty()) {
         const std::uint32_t clear_color = g_sdl.offscreen_depth == 8 ? g_sdl.palette_argb[0] : 0xFF000000U;
         std::fill(g_sdl.rgba_buffer.begin(), g_sdl.rgba_buffer.end(), clear_color);
@@ -2019,12 +2117,14 @@ void Video_ClearOffScreen() {
     if (!initialized()) return;
     std::lock_guard<std::mutex> lock(g_sdl.mutex);
     if (!g_sdl.offscreen_buffer.empty()) std::memset(g_sdl.offscreen_buffer.data(), 0, g_sdl.offscreen_buffer.size());
+    ui_canvas::Clear();
 }
 
 void Video_Direct(VideoDirectDraw draw, void* context) {
     std::lock_guard<std::mutex> lock(g_sdl.mutex);
     if (!draw || !initialized() || g_sdl.primary_buffer.empty()) return;
     draw(g_sdl.primary_buffer.data(), g_sdl.frame_pitch, g_sdl.frame_height, context);
+    expand_primary_to_canvas_locked();
     convert_primary_to_rgba_locked();
     present_locked(false);
 }
@@ -2053,11 +2153,15 @@ int Video_x2() {
             g_sdl.frame_width, g_sdl.frame_height);
     } else {
         Video_ScaleIndexedRectToArgb(
-            use_gpu_indexed_locked() ? nullptr : g_sdl.rgba_buffer.data(), g_sdl.primary_buffer.data(),
+            use_gpu_indexed_locked() || g_sdl.canvas_width ? nullptr : g_sdl.rgba_buffer.data(), g_sdl.primary_buffer.data(),
             g_sdl.offscreen_buffer.data(), g_sdl.frame_pitch,
             dest_rect.left, dest_rect.top, dest_rect.right, dest_rect.bottom,
             src_rect.left, src_rect.top, src_rect.right, src_rect.bottom,
             g_sdl.frame_width, g_sdl.frame_height, g_sdl.palette_argb.data());
+        if (g_sdl.canvas_width) {
+            expand_primary_to_canvas_locked();
+            convert_primary_to_rgba_locked();
+        }
     }
     present_locked(false);
     video_error() = 0;

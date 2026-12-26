@@ -8,9 +8,12 @@
 
 #include "core/dk_globals.h"
 #include "render/video.h"
+#include "render/ui_canvas.h"
 
 #include <bit>
 #include <cstring>
+
+#include <cmath>
 
 namespace dk {
 namespace {
@@ -156,6 +159,8 @@ void current_position(int& x, int& y) {
         convert_window_position(x, y);
     }
 }
+
+double motion_x = 0, motion_y = 0; // Travel smaller than one interface pixel.
 
 void set_position(int x, int y) {
     if (Video_UsesRelativeMouseCoordinates()) {
@@ -320,10 +325,30 @@ void Mouse_UpdateEvents() {
     // SDL events are routed by the window's event pump.
 }
 
+void Mouse_CursorFraction(double* x, double* y) {
+    if (Video_UsesRelativeMouseCoordinates()) {
+        *x = motion_x;
+        *y = motion_y;
+    } else {
+        Video_CursorFraction(x, y);
+    }
+}
+
 void Mouse_HandleMotion(int dx, int dy) {
     if (!acquired || (!dx && !dy)) return;
     if (Video_UsesRelativeMouseCoordinates())
+    {
+        if (ui_canvas::Active()) {
+            // The interface frame is smaller than the window: carry part pixels over.
+            motion_x += static_cast<double>(dx) * Video_OffScreenXSize() / ui_canvas::Width();
+            motion_y += static_cast<double>(dy) * Video_OffScreenYSize() / ui_canvas::Height();
+            dx = static_cast<int>(std::floor(motion_x));
+            dy = static_cast<int>(std::floor(motion_y));
+            motion_x -= dx;
+            motion_y -= dy;
+        }
         set_position(add(fullscreen_x(), dx), add(fullscreen_y(), dy));
+    }
     left_moved() = right_moved() = 1;
 }
 

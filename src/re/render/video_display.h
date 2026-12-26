@@ -65,7 +65,8 @@ inline constexpr Position CenterPosition(Position origin, Resolution area, Resol
 struct DisplaySettings {
     Resolution resolution{640, 480};
     DisplayMode mode = DisplayMode::Windowed;
-    int scale = 1;
+    int scale = 1;    // Window pixels per battlefield pixel.
+    int ui_scale = 0; // In-game interface size in percent; 0 follows the window.
     int screen = 0;
     ScalingFilter filter = ScalingFilter::Off;
     bool operator==(const DisplaySettings&) const = default;
@@ -90,6 +91,15 @@ inline constexpr Resolution FitResolution(Resolution size, Resolution limit) {
 
 inline constexpr int FitScale(int scale, Resolution limit) {
     return std::clamp(scale, 1, std::clamp(std::min(limit.width / 640, limit.height / 480), 1, 4));
+}
+
+inline constexpr int min_ui_scale = 100, max_ui_scale = 600, ui_scale_step = 50;
+
+// Automatic size keeps the interface at about the same share of any window.
+inline constexpr int FitUiScale(int percent, Resolution window) {
+    const int largest = std::max(100, std::min(window.width * 100 / 640, window.height * 100 / 480));
+    if (percent <= 0) percent = (window.height * 100 / 540 + ui_scale_step / 2) / ui_scale_step * ui_scale_step;
+    return std::clamp(percent, min_ui_scale, std::min(largest, max_ui_scale));
 }
 
 // Video-thread APIs. Windowed/borderless resolutions are client sizes;

@@ -36,6 +36,7 @@ int Mouse_PeekBufferedEvent(DK_MOUSE_EVENT* event);
 void Mouse_FlushBuffer();
 void Mouse_ResetButtons();
 void Mouse_SetCursor(std::uint8_t* pixels, int width, int hotspot_x, int hotspot_y);
+void Mouse_CursorFraction(double* x, double* y); // Position within the current pixel.
 void Mouse_Cursor(TILE_BITMAP** bitmap, int* x, int* y);
 void Mouse_DragOn();
 void Mouse_DragOff();

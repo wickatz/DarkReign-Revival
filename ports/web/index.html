@@ -5,22 +5,18 @@ html,body{margin:0;height:100%;background:#0b0a09;color:#d8cfc4;font:16px/1.5 sy
 #start{max-width:34rem;margin:0 auto;padding:12vh 1.5rem 0}
 h1{color:#f08a24;font-size:1.6rem}label{display:inline-block;background:#f08a24;color:#1a0f04;font-weight:600;padding:.6rem 1.1rem;border-radius:4px;cursor:pointer}
 label:focus-within{outline:3px solid #fff}input{position:absolute;opacity:0;width:1px}
-#stage{display:none;position:fixed;inset:0}#box{position:absolute;left:0;top:0;transform-origin:0 0}canvas{display:block;outline:0}
+#stage{display:none;position:fixed;inset:0}canvas{display:block;outline:0;width:100vw!important;height:100vh!important}
 #s{min-height:3em}
 </style>
 <div id="start"><h1>Dark Reign in the browser</h1>
 <p>Choose the folder that holds your copy of the game: the one with <code>DKREIGN.EXE</code> and the <code>dark</code> folder in it. The files stay on this computer. Nothing is uploaded.</p>
 <label>Choose game folder<input id="pick" type="file" webkitdirectory></label><p id="s" role="status"></p></div>
-<div id="stage"><div id="box"><canvas id="canvas" width="640" height="480" tabindex="0"></canvas></div></div>
+<div id="stage"><canvas id="canvas" width="640" height="480" tabindex="0"></canvas></div>
 <script>
 const $=id=>document.getElementById(id),say=t=>{$('s').textContent=t};
-const canvas=$('canvas'),box=$('box');
+const canvas=$('canvas'); // It fills the window, and the game follows its size.
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 let files=[];
-// Fill the window without changing the game's own resolution.
-function fit(){const w=canvas.offsetWidth||640,h=canvas.offsetHeight||480,k=Math.min(innerWidth/w,innerHeight/h);
- box.style.transform=`translate(${(innerWidth-w*k)/2}px,${(innerHeight-h*k)/2}px) scale(${k})`}
-addEventListener('resize',fit);new ResizeObserver(fit).observe(canvas);
 function stopped(t){$('stage').style.display='none';$('start').style.display='block';say(t)}
 if(!('Suspending' in WebAssembly)||!crossOriginIsolated){
  say(crossOriginIsolated?'This test build needs a current version of Chrome or Edge.':'Open this page through serve.py, not directly from the folder.');$('pick').disabled=true}
@@ -38,6 +34,6 @@ var Module={canvas,arguments:[],print:t=>console.log(t),printErr:t=>console.warn
   const made=new Set();let n=0;
   for(const [p,f] of files){const path='/gamedata/'+p,dir=path.slice(0,path.lastIndexOf('/'));if(!made.has(dir)){FS.mkdirTree(dir);made.add(dir)}
    FS.writeFile(path,new Uint8Array(await f.arrayBuffer()),{canOwn:true});if(!(++n%25))say(`Loading your game files: ${n} of ${files.length}`)}
-  files=[];$('start').style.display='none';$('stage').style.display='block';fit();canvas.focus();removeRunDependency('game')
+  files=[];$('start').style.display='none';$('stage').style.display='block';canvas.focus();removeRunDependency('game')
  })().catch(e=>stopped('Could not load the game files: '+e))}]};
 </script></html>

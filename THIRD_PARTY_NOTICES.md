@@ -65,6 +65,14 @@ freely, subject to the following restrictions:
 
 ---
 
+## Saira Condensed
+
+- **Interface font:** Saira Condensed SemiBold, from [Google Fonts](https://github.com/google/fonts/tree/main/ofl/sairacondensed).
+  The font and its [SIL Open Font License 1.1](src/re/third_party/saira/OFL.txt) are in `src/re/third_party/saira/`.
+  `tools/generate_ui_font.py` turns it into `src/re/render/ui_font_data.inc`.
+
+---
+
 ## External Build & Runtime Dependencies (Fetched Locally, Not Bundled)
 
 - **Microsoft Detours 4.0.1** (fetched by `tools/project.py` for the comparison

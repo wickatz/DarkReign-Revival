@@ -56,6 +56,7 @@
 #include "sim/unitlist.h"
 #include "sim/unitmisc.h"
 #include "render/video.h"
+#include "render/ui_canvas.h"
 #include "render/vortex.h"
 
 #include <algorithm>
@@ -64,6 +65,7 @@
 #include <cstring>
 #include <iterator>
 #include <type_traits>
+#include <vector>
 
 namespace dk {
 namespace {
@@ -156,6 +158,7 @@ inline auto& text_width() noexcept { return text_width_storage; }
 SList* text_list_storage{};
 inline auto& text_list() noexcept { return text_list_storage; }
 inline int& japanese() noexcept { return ::dk::g_latin_fonts; }
+inline const GRAPH_CLIP_RECT* interface_clip() noexcept { return &::dk::igi_interface_viewport; }
 inline auto& message_clip() noexcept { return ::dk::map_clip_rectangle; }
 inline auto& minimap_ref() noexcept { return ::dk::igi_shared.minimap_origin_y; }
 inline auto& minimap_left() noexcept { return ::dk::igi_shared.minimap_screen_y; }
@@ -213,6 +216,7 @@ bool unit_on_screen(const UNIT* unit) {
 }
 
 int screen_to_x(int x) {
+    x = ui_canvas::MapX(x);
     const unsigned combined = (static_cast<unsigned>(view_x()) & 0xFFFF0000U) |
         static_cast<std::uint16_t>(add(view_x(), x));
     if (static_cast<int>(static_cast<std::uint16_t>(combined)) < mul(map_width(), 24)) return std::bit_cast<int>(combined);
@@ -222,6 +226,7 @@ int screen_to_x(int x) {
 }
 
 int screen_to_y(int y) {
+    y = ui_canvas::MapY(y);
     const int value = sub(add(view_y(), y), 32);
     const int limit = map_height();
     if (static_cast<std::uint16_t>(value) < mul(limit, 24)) return value;
@@ -740,7 +745,7 @@ void IGI_DisplayMessages() {
     for (int i = 0; i < message_count(); ++i) {
         const bool use_japanese = japanese() != 0;
         Font_XPrint(use_japanese ? 20 : 10, add(mul(Font_Height(1), i), 50), messages()[i].line,
-            use_japanese ? 0 : 432, 1, ::dk::palette_remaps, message_clip(), nullptr);
+            use_japanese ? 0 : 432, 1, ::dk::palette_remaps, interface_clip(), nullptr);
     }
 }
 
@@ -894,7 +899,7 @@ void IGI_DisplayFpsInfo() {
         const auto format = &std::sprintf;
         auto* buffer = ::dk::timing_text;
         auto print = [buffer](int y) {
-            Font_XPrint(10, y, buffer, 0, 0, ::dk::palette_remaps, message_clip(), nullptr);
+            Font_XPrint(10, y, buffer, 0, 0, ::dk::palette_remaps, interface_clip(), nullptr);
         };
         const auto allocated = ::dk::Debug_MemoryAllocated();
         format(buffer, original_data::str_005D0C50, allocated);
@@ -917,7 +922,7 @@ void IGI_DisplayFpsInfo() {
         auto& marker = mutable_bitmap_definitions().back().other;
         auto& direction = runtime_timing_marker_direction();
         const int marker_x = mul(marker, 10);
-        Graph_BmpFilledBox(Backbuf_GetBackbuffer(), message_clip(), nullptr, marker_x, 477, 10, 3, 22);
+        Graph_BmpFilledBox(Backbuf_GetBackbuffer(), interface_clip(), nullptr, marker_x, 477, 10, 3, 22);
         const int delta = direction;
         marker = add(marker, delta);
         if (marker > 43 || marker < 0) direction = sub(0, delta);
@@ -1658,6 +1663,58 @@ void IGI_DispTopBtn(int index) {
     zone.update = 0;
 }
 
+namespace {
+
+// The sidebar tabs have their names painted into the artwork. At full resolution
+// draw the plain tab and set the name in type. Other languages keep their own art.
+bool draw_tab(unsigned button, int x, int y, int source_x, int source_y) {
+    struct Name { const char* text; int left, top, width; };
+    static constexpr Name names[]{{"BUILD", 18, 12, 32}, {"ORDERS", 13, 40, 45}, {"PATHS", 79, 40, 37},
+                                  {"COMMS", 75, 12, 43}, {"MENU", 142, 12, 33}, {"SPECIAL", 135, 40, 48}};
+    constexpr int height = 11, sheet_width = 576, sheet_height = 64, state_width = 192;
+    const auto& sheet = graphics()[3];
+    if (!ui_canvas::Mirrors(Backbuf_GetBackbuffer()) || button >= std::size(names) || source_x + 64 > sheet.width ||
+        sheet.width != sheet_width || sheet.height != sheet_height) return false;
+
+    static std::vector<std::uint8_t> original, plain;
+    static bool english = false;
+    const auto size = static_cast<std::size_t>(sheet_width) * sheet_height;
+    if (original.size() != size || std::memcmp(original.data(), sheet.pixels, size) != 0) {
+        original.assign(sheet.pixels, sheet.pixels + size);
+        plain = original;
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (const auto pixel : original) hash = (hash ^ pixel) * 1099511628211ULL;
+        english = hash == 0x7e719eca9dca534bULL;
+        for (int state = 0; state < 3; ++state) {
+            for (const auto& name : names) {
+                for (int row = name.top - 1; row < name.top + height + 1; ++row) {
+                    // The metal is shaded evenly across, so take each row's usual grey.
+                    int counts[16]{};
+                    auto* line = plain.data() + row * sheet_width + state * state_width;
+                    for (int column = 0; column < state_width; ++column)
+                        if (const int grey = original[row * sheet_width + state * state_width + column]; grey >= 5 && grey < 16) ++counts[grey];
+                    const auto usual = static_cast<std::uint8_t>(std::max_element(counts, counts + 16) - counts);
+                    std::fill(line + name.left - 1, line + name.left + name.width + 2, usual);
+                }
+            }
+        }
+    }
+    if (!english) return false;
+    const TILE_BITMAP tab{plain.data(), 1, sheet_width, sheet_height};
+    copy(&tab, x, y, source_x, source_y, 64, 32);
+    const auto& name = names[button];
+    const int state = source_x / state_width;
+    std::uint8_t rows[height]{};
+    if (state) {
+        static constexpr std::uint8_t offsets[height]{0, 1, 1, 2, 2, 2, 2, 2, 2, 1, 0};
+        for (int i = 0; i < height; ++i) rows[i] = static_cast<std::uint8_t>((state == 1 ? 66 : 69) + offsets[i]);
+    }
+    ui_canvas::Label(x + name.left - source_x % state_width, y + name.top - source_y, name.width, height, name.text, rows, 11);
+    return true;
+}
+
+} // namespace
+
 void IGI_DispMfdBtn(int index) {
     auto& zone = igi_zones()[index];
     if (!zone.update) return;
@@ -1670,7 +1727,8 @@ void IGI_DispMfdBtn(int index) {
     // The pinned jump table puts Trails below Comms in the middle column.
     constexpr int source_rows[]{0, 1, 1, 0, 0, 1};
     const int source_y = 32 * source_rows[button];
-    copy(&graphics()[3], zone.left, zone.top, source_x, source_y, 64, 32);
+    if (!draw_tab(button, zone.left, zone.top, source_x, source_y))
+        copy(&graphics()[3], zone.left, zone.top, source_x, source_y, 64, 32);
     zone.update = 0;
 }
 
@@ -2100,10 +2158,11 @@ void IGI_SetShowBuildingExitPoint(bool show) {
 
 void IGI_DisplayMainViewDetail() {
     Fog_Display(local_team());
+    ui_canvas::BeginMapOverlay();
     if (::dk::igi_shared.current_operation == 1 && ::dk::igi_input.dragging) {
         const int anchor_x = sub(::dk::igi_selection_anchor_x, view_x());
         const int anchor_y = add(sub(::dk::igi_selection_anchor_y, view_y()), 32);
-        const int cursor_x = mouse_x(), cursor_y = mouse_y();
+        const int cursor_x = ui_canvas::MapX(mouse_x()), cursor_y = ui_canvas::MapY(mouse_y());
         const int left = (std::min)(anchor_x, cursor_x), top = (std::min)(anchor_y, cursor_y);
         const int width = sub((std::max)(anchor_x, cursor_x), left), height = sub((std::max)(anchor_y, cursor_y), top);
         const auto* clip = message_clip();
@@ -2192,6 +2251,7 @@ void IGI_DisplayMainViewDetail() {
             IGI_DisplayFlagMap(team, row.map_flag_x, row.map_flag_y);
         }
     }
+    ui_canvas::EndMap();
     IGI_DisplayMessages();
     const int time = Endcond_TimeRemaining(local_team());
     if (time != -1) {
@@ -2275,6 +2335,10 @@ void IGI_DisplayGridOnMap() {
 
 void IGI_UpdateGameView() {
     if (::dk::Mouse_Shown()) IGI_DoEdgeScroll(0, Video_OffScreenXSize() - 1, 0, Video_OffScreenYSize() - 1);
+    struct MapFrame {
+        MapFrame() { ui_canvas::BeginMap(); }
+        ~MapFrame() { ui_canvas::EndMap(); }
+    } map_frame;
     ::dk::Map_DisplayMapView();
     if (display_flags() & 0x80U) ::dk::Pathsrch_DebugShow();
     if (!::dk::Map_ReadyToDraw()) return;
@@ -2432,13 +2496,13 @@ void IGI_UpdateCursor() {
     if (Mouse_Shown()) {
         const auto layout = ComputeGameplayLayout(Video_OffScreenXSize(), Video_OffScreenYSize());
         if (mouse_x() <= 0) cursor = tile_view_x() > 0 ? 41 : 49;
-        else if (mouse_x() >= layout.frame_w - 1) cursor = view_x() + layout.view_w < map_width() * 24 ? 42 : 50;
+        else if (mouse_x() >= layout.frame_w - 1) cursor = view_x() + Map_ViewPixelXSize() < map_width() * 24 ? 42 : 50;
         if (mouse_y() <= 0) {
             if (tile_view_y() <= 0) cursor = 51;
             else if (cursor == 41) cursor = 45;
             else cursor = cursor == 42 ? 46 : 43;
         } else if (mouse_y() >= layout.frame_h - 1) {
-            if (view_y() + layout.view_h >= map_height() * 24) cursor = 52;
+            if (view_y() + Map_ViewPixelYSize() >= map_height() * 24) cursor = 52;
             else if (cursor == 41) cursor = 47;
             else cursor = cursor == 42 ? 48 : 44;
         }

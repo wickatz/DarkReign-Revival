@@ -541,6 +541,7 @@ bool Textfile_LoadDisplaySettings(sdl_video::DisplaySettings& settings) {
     settings.resolution = {width, height};
     settings.mode = static_cast<DisplayMode>(read_int(display_section, "Mode", 0, 0, static_cast<int>(DisplayMode::Fullscreen)));
     settings.scale = read_int(display_section, "Scale", 1, 1, 4);
+    settings.ui_scale = read_int(display_section, "UIScale", 0, 0, sdl_video::max_ui_scale);
     settings.screen = profile_int(display_section, "Screen", 0);
     char filter_name[16];
     profile_string(display_section, "ScalingFilter", "OFF", filter_name, sizeof filter_name);
@@ -562,7 +563,8 @@ bool Textfile_SaveDisplaySettings(const sdl_video::DisplaySettings& settings) {
     const bool scale = write_int(display_section, "Scale", settings.scale, text);
     const bool screen = write_int(display_section, "Screen", settings.screen, text);
     const bool filter = write_string(display_section, "ScalingFilter", sdl_video::ScalingFilterName(settings.filter));
-    return width && height && mode && scale && screen && filter;
+    const bool ui_scale = write_int(display_section, "UIScale", settings.ui_scale, text);
+    return width && height && mode && scale && ui_scale && screen && filter;
 }
 
 std::int32_t Textfile_SaveUserSettings() {
