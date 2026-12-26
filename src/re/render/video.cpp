@@ -1178,6 +1178,9 @@ bool Video_MouseReleased() noexcept {
 }
 
 bool Video_MouseCaptureEnabled() noexcept {
+#ifdef __EMSCRIPTEN__
+    return false; // The page owns the pointer; follow its absolute position.
+#endif
     return g_sdl.mouse_capture_enabled.load(std::memory_order_acquire);
 }
 

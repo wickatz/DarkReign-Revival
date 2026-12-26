@@ -70,7 +70,17 @@ elseif(UNIX)
     set(DARKREIGN_SDL2_LIBRARY "" CACHE FILEPATH "Target SDL2 shared library")
     set(DARKREIGN_SDL2_MIXER_INCLUDE "" CACHE PATH "Target SDL2_mixer header directory")
     set(DARKREIGN_SDL2_MIXER_LIBRARY "" CACHE FILEPATH "Target SDL2_mixer shared library")
-    if(DARKREIGN_SDL2_INCLUDE AND DARKREIGN_SDL2_LIBRARY)
+    if(EMSCRIPTEN)
+        # SDL2 and SDL2_mixer come from Emscripten's own ports.
+        add_library(darkreign-sdl2 INTERFACE)
+        target_compile_options(darkreign-sdl2 INTERFACE -sUSE_SDL=2)
+        target_link_options(darkreign-sdl2 INTERFACE -sUSE_SDL=2)
+        add_library(darkreign-sdl2-mixer INTERFACE)
+        target_compile_options(darkreign-sdl2-mixer INTERFACE -sUSE_SDL_MIXER=2 "-sSDL2_MIXER_FORMATS=ogg")
+        target_link_options(darkreign-sdl2-mixer INTERFACE -sUSE_SDL_MIXER=2 "-sSDL2_MIXER_FORMATS=ogg")
+        set(portmaster_sdl2 darkreign-sdl2)
+        set(portmaster_sdl2_mixer darkreign-sdl2-mixer)
+    elseif(DARKREIGN_SDL2_INCLUDE AND DARKREIGN_SDL2_LIBRARY)
         add_library(darkreign-sdl2 SHARED IMPORTED)
         set_target_properties(darkreign-sdl2 PROPERTIES
             IMPORTED_LOCATION "${DARKREIGN_SDL2_LIBRARY}"
@@ -88,7 +98,8 @@ elseif(UNIX)
             set(portmaster_sdl2 PkgConfig::SDL2)
         endif()
     endif()
-    if(DARKREIGN_SDL2_MIXER_INCLUDE AND DARKREIGN_SDL2_MIXER_LIBRARY)
+    if(EMSCRIPTEN)
+    elseif(DARKREIGN_SDL2_MIXER_INCLUDE AND DARKREIGN_SDL2_MIXER_LIBRARY)
         add_library(darkreign-sdl2-mixer SHARED IMPORTED)
         set_target_properties(darkreign-sdl2-mixer PROPERTIES
             IMPORTED_LOCATION "${DARKREIGN_SDL2_MIXER_LIBRARY}"
@@ -206,7 +217,10 @@ endif()
 find_package(OpenGL REQUIRED)
 
 else()
-    add_compile_options(-Wall -Wextra -Werror -Wno-unknown-pragmas)
+    add_compile_options(-Wall -Wextra -Wno-unknown-pragmas)
+    if(NOT EMSCRIPTEN)
+        add_compile_options(-Werror)
+    endif()
     set(darkreign_platform_sources src/re/platform/dk_platform_posix.cpp)
     if(DARKREIGN_PORTMASTER)
         list(APPEND darkreign_platform_sources src/re/platform/handheld_input.cpp)
@@ -352,6 +366,14 @@ else()
         add_executable(darkreign src/re/core/dk_standalone_main.cpp)
         target_link_libraries(darkreign PRIVATE darkreign-engine)
         set_target_properties(darkreign PROPERTIES OUTPUT_NAME dkreign-re)
+        if(EMSCRIPTEN)
+            # The game keeps its own blocking loop; JSPI lets it yield to the browser.
+            target_link_options(darkreign PRIVATE -sJSPI -sFULL_ES2=1 -sSTACK_SIZE=8MB
+                -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=512MB -sALLOW_MEMORY_GROWTH=1
+                -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sENVIRONMENT=web,worker
+                "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,addRunDependency,removeRunDependency"
+                -lidbfs.js --profiling-funcs)
+        endif()
         set(darkreign_executable darkreign)
     endif()
 endif()

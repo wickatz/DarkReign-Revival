@@ -11,7 +11,9 @@ namespace dk {
 inline std::int32_t ftol_low_word(double value) {
     constexpr double limit = 0x1p63;
     if (!(value >= -limit && value < limit)) {
+#ifdef FE_INVALID // WebAssembly has no floating-point exception flags.
         std::feraiseexcept(FE_INVALID);
+#endif
         return 0;
     }
     return std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(value)));

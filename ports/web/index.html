@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Dark Reign</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0a09;color:#d8cfc4;font:16px/1.5 system-ui,sans-serif}
+#start{max-width:34rem;margin:0 auto;padding:12vh 1.5rem 0}
+h1{color:#f08a24;font-size:1.6rem}label{display:inline-block;background:#f08a24;color:#1a0f04;font-weight:600;padding:.6rem 1.1rem;border-radius:4px;cursor:pointer}
+label:focus-within{outline:3px solid #fff}input{position:absolute;opacity:0;width:1px}
+#stage{display:none;position:fixed;inset:0}#box{position:absolute;left:0;top:0;transform-origin:0 0}canvas{display:block;outline:0}
+#s{min-height:3em}
+</style>
+<div id="start"><h1>Dark Reign in the browser</h1>
+<p>Choose the folder that holds your copy of the game: the one with <code>DKREIGN.EXE</code> and the <code>dark</code> folder in it. The files stay on this computer. Nothing is uploaded.</p>
+<label>Choose game folder<input id="pick" type="file" webkitdirectory></label><p id="s" role="status"></p></div>
+<div id="stage"><div id="box"><canvas id="canvas" width="640" height="480" tabindex="0"></canvas></div></div>
+<script>
+const $=id=>document.getElementById(id),say=t=>{$('s').textContent=t};
+const canvas=$('canvas'),box=$('box');
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+let files=[];
+// Fill the window without changing the game's own resolution.
+function fit(){const w=canvas.offsetWidth||640,h=canvas.offsetHeight||480,k=Math.min(innerWidth/w,innerHeight/h);
+ box.style.transform=`translate(${(innerWidth-w*k)/2}px,${(innerHeight-h*k)/2}px) scale(${k})`}
+addEventListener('resize',fit);new ResizeObserver(fit).observe(canvas);
+function stopped(t){$('stage').style.display='none';$('start').style.display='block';say(t)}
+if(!('Suspending' in WebAssembly)||!crossOriginIsolated){
+ say(crossOriginIsolated?'This test build needs a current version of Chrome or Edge.':'Open this page through serve.py, not directly from the folder.');$('pick').disabled=true}
+$('pick').onchange=async e=>{
+ const all=[...e.target.files],exe=all.filter(f=>f.name.toLowerCase()==='dkreign.exe').sort((a,b)=>a.webkitRelativePath.length-b.webkitRelativePath.length)[0];
+ if(!exe){say('That folder has no DKREIGN.EXE in it. Pick the folder where the game is installed or unpacked.');return}
+ const root=exe.webkitRelativePath.slice(0,-exe.name.length);
+ for(const f of all){if(!f.webkitRelativePath.startsWith(root))continue;const p=f.webkitRelativePath.slice(root.length),l=p.toLowerCase();
+  if(l==='dkreign.exe')files.push(['dkreign.exe',f]);else if(l==='tactics.cfg')files.push(['TACTICS.CFG',f]);else if(l.startsWith('dark/')||l.startsWith('music/'))files.push([p.replace(/^[^/]+/,d=>d.toLowerCase()),f])}
+ $('pick').disabled=true;const s=document.createElement('script');s.src='dkreign-re.js';document.body.append(s)};
+var Module={canvas,arguments:[],print:t=>console.log(t),printErr:t=>console.warn(t),onAbort:e=>stopped('The game stopped: '+e),onExit:()=>stopped('The game has closed. Reload the page to play again.'),
+ preRun:[()=>{addRunDependency('game');(async()=>{
+  for(const d of ['/conf','/save']){FS.mkdir(d);FS.mount(IDBFS,{autoPersist:true},d)}
+  await new Promise((ok,no)=>FS.syncfs(true,e=>e?no(e):ok()));
+  const made=new Set();let n=0;
+  for(const [p,f] of files){const path='/gamedata/'+p,dir=path.slice(0,path.lastIndexOf('/'));if(!made.has(dir)){FS.mkdirTree(dir);made.add(dir)}
+   FS.writeFile(path,new Uint8Array(await f.arrayBuffer()),{canOwn:true});if(!(++n%25))say(`Loading your game files: ${n} of ${files.length}`)}
+  files=[];$('start').style.display='none';$('stage').style.display='block';fit();canvas.focus();removeRunDependency('game')
+ })().catch(e=>stopped('Could not load the game files: '+e))}]};
+</script></html>
