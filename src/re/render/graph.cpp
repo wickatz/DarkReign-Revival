@@ -1031,7 +1031,12 @@ void* Graph_SavePCX_Header(const char* path, const TILE_BITMAP* bitmap) {
     set_pcx_word(66, static_cast<std::uint16_t>(bitmap->width));
     set_pcx_word(68, 1);
     const auto* mode = original_data::str_005F5F58;
+#ifdef _WIN32
     auto* file = std::fopen(path, mode);
+#else
+    // The map editor passes a Windows path inside the game folder; screenshots are plain names.
+    auto* file = std::strchr(path, '\\') ? posix::OpenAsset(path, mode) : std::fopen(path, mode);
+#endif
     if (file) std::fwrite(pcx_header(), 128, 1, static_cast<std::FILE*>(file));
     return file;
 }
