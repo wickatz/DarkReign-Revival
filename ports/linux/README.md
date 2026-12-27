@@ -5,7 +5,8 @@ This is the rebuilt game engine. It has no game files in it: you need your own c
 ## Start
 
 1. Install the two libraries it uses. On Debian and Ubuntu: `sudo apt install libsdl2-2.0-0 libsdl2-mixer-2.0-0`
-2. Run `./dark-reign.sh`. The first time, it looks for the game folder near this one, or asks for it.
+2. If you built the game from source, copy `dark-reign.sh` into the build folder, beside `dkreign-re`.
+3. Run `./dark-reign.sh`. The first time, it looks for the game folder near this one, or asks for it.
 
 To use another game folder: `./dark-reign.sh --game "/path/to/the/folder"`
 
@@ -13,7 +14,7 @@ It needs glibc 2.38 or newer (Debian 13, Ubuntu 24.04 or later).
 
 ## Good to know
 
-- Optional picture and movie packs go in `dark/upscaled` in the game folder.
+- Higher-resolution pictures and movies are optional. Players can make them from their own copy with `tools/upscale_*.py`; they go in `dark/upscaled` in the game folder.
 - Saved games are in `save` and settings in `conf`, both in this folder.
 - Maps made in the Construction Kit are saved in the game folder, under `dark/scenario`.
 - The game fills the screen at first. Change that under Settings, Display.

@@ -67,7 +67,8 @@ freely, subject to the following restrictions:
 
 ## Revival Square and Revival Heading
 
-- **Interface fonts:** drawn for this project by `tools/draw_ui_fonts.py`, under the
+- **Interface fonts** (`src/re/fonts/`, also packed in `fonts/revival-fonts.zip`): redrawn by hand after the
+  1997 game's lettering, without copying its pictures, by `tools/draw_ui_fonts.py`, under the
   [SIL Open Font License 1.1](src/re/fonts/OFL.txt).
 
 ## stb_image
@@ -80,7 +81,9 @@ freely, subject to the following restrictions:
 ## External Build & Runtime Dependencies (Fetched Locally, Not Bundled)
 
 - **Real-ESRGAN network weights** (downloaded by the user for
-  `tools/upscale_menu_art.py` and `tools/upscale_game_art.py`) — BSD-3-Clause License. Copyright (c) 2021, Xintao Wang.
+  `tools/upscale_menu_art.py`, `tools/upscale_game_art.py` and `tools/upscale_movies.py`) — BSD-3-Clause License. Copyright (c) 2021, Xintao Wang.
+- **RIFE 4.6 network weights** (downloaded by the user for `tools/upscale_movies.py`, from
+  [rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan)) — MIT License.
 - **Microsoft Detours 4.0.1** (fetched by `tools/project.py` for the comparison
   harness) — MIT License. Copyright (c) Microsoft Corporation.
 - **SDL2 (`release-2.32.10`)** (fetched by `tools/project.py` and statically

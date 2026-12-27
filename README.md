@@ -1,26 +1,28 @@
-# Dark Reign Reconstruction
+# Dark Reign Revival
 
-A C++ reconstruction of the *Dark Reign: The Future of War* and *Rise of the Shadowhand* (v1.4) engine powered by SDL2 and OpenGL / OpenGL ES 2.0. It runs natively on **Windows (x64)**, **Linux (x86_64 & ARM64)**, and **ARM64 Linux handhelds (PortMaster)** using assets from an owned copy of the official English **GOG v1.4** release.
+A remaster-style fork of [DragDay7/DarkReign](https://github.com/DragDay7/DarkReign), the C++ reconstruction of *Dark Reign: The Future of War* and *Rise of the Shadowhand* (v1.4). DragDay7 made the engine this is built on. This fork adds a sharp, separately scaled interface, a full-window map editor and an experimental browser version.
 
-| Main Menu | Gameplay | Display Settings |
-| :---: | :---: | :---: |
-| ![Dark Reign main menu](images/mainmenu.png) | ![Dark Reign gameplay](images/gameplay.png) | ![Dark Reign display settings](images/displaysettings.png) |
+You need your own copy of the game. No game files are included.
 
-## Highlights
-
-- **Faithful v1.4 Engine:** Preserves classic gameplay, campaigns, map editor, Smacker cutscenes, and music/SFX playback.
-- **Modern Display & Scaling:** Resizable window and borderless fullscreen (`Alt+Enter`), dynamic gameplay resolution, and GPU pixel-art scaling filters (**2xSaI**, **2xBRZ**, **HQ4x**).
-- **In-Game Settings Menu:** Unified **Gameplay**, **Audio**, and **Display** tabs persisted to `TACTICS.CFG`.
-- **Cross-Platform Multiplayer:** Lockstep multiplayer verified across Windows, Linux, and ARM64 handhelds.
-- **Handheld Ready:** Native PortMaster build with GLES 2.0 GPU palette rendering and gamepad/touch support.
-
----
-
-### Enhanced Visuals
-
-| Enhanced Visuals OFF | Enhanced Visuals ON |
+| In game | Mission select |
 | :---: | :---: |
-| ![First Freedom Guard mission with original lighting](images/freedom-01-night-enhanced-off.png) | ![The same scene at night with a radar searchlight and vehicle headlights](images/freedom-01-night-enhanced-on.png) |
+| ![The first mission at 1920x1080 with the scaled interface](images/revival-game.png) | ![The mission wheel filling a 1920x1080 window](images/revival-missions.png) |
+| **Main menu** | **Map editor** |
+| ![The main menu filling a 1920x1080 window](images/revival-menu.png) | ![The map editor filling a 1920x1080 window](images/revival-editor.png) |
+
+## What this fork adds
+
+- **Interface at window resolution:** the sidebar, text and buttons are drawn sharp at 1080p, 1440p and 4K. **Interface size** and **Map zoom** are separate settings under Settings, Display.
+- **Full-window menus**, with the picture continued into the sides of a wide window.
+- **Two new typefaces**, Revival Square and Revival Heading, redrawn by hand after the 1997 game's lettering. They are free to use elsewhere: [download the font pack](fonts/revival-fonts.zip) ([SIL Open Font License](fonts/OFL.txt)).
+- **Map editor at window size**, with four zoom levels and several fixes.
+- **An experimental browser version** for Chrome and Edge. See [ports/web](ports/web/README.md).
+- **A Linux start script** that also works as a non-Steam game. See [ports/linux](ports/linux/README.md).
+- **Optional higher-resolution art and movies**, which players can make from their own copy with the `tools/upscale_*.py` scripts. The results are made from the game's artwork, so please don't publish them.
+
+Tested on Linux and in Chrome. The Windows and PortMaster versions have not been tested with these changes.
+
+DragDay7's separate Enhanced Visuals preview is not part of this fork.
 
 ## Game Assets & Requirements
 
@@ -36,8 +38,8 @@ No commercial game assets, maps, audio, or original binaries are included in thi
 
 All user preferences are configured from **Game Settings** in the main menu and saved to `TACTICS.CFG`.
 
-- **Display:** Choose **Resolution**, **Display Mode** (Windowed / Borderless / Fullscreen), **Screen**, **Scale** (`1x`–`4x`), and **Scaling Filter** (**OFF**, **2xSaI**, **2xBRZ**, **HQ4x**).
-  - Gameplay resolution adapts to the drawable size at the chosen pixel scale; menus and movies render at 640×480 and scale to fit.
+- **Display:** Choose **Resolution**, **Display Mode** (Windowed / Borderless / Fullscreen), **Screen**, **Interface size**, **Map zoom** (`1x`–`4x`), and **Scaling Filter** (**OFF**, **2xSaI**, **2xBRZ**, **HQ4x**).
+  - **Interface size** and **Map zoom** are independent, and both can be automatic. Menus keep their 640×480 layout and are drawn at the window's resolution.
   - Pixel-art filters run on the GPU and apply only when upscaling (`2xBRZ` is omitted on PortMaster for performance).
   - Press `Alt+Enter` at any time to toggle borderless fullscreen.
   - CLI flags `--linear` and `--nearest` choose texture sampling when **Scaling Filter** is **OFF** (default: `--nearest`).
@@ -122,14 +124,17 @@ For multiplayer diagnostics and the verified cross-platform matrix, see [docs/mu
 
 ## Contributing
 
-This project focuses on preserving the original *Dark Reign* v1.4 experience—bug fixes, portability improvements, and subtle quality-of-life additions are welcome, while major overhauls are out of scope (forks are always welcome). Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+[CONTRIBUTING.md](CONTRIBUTING.md) holds the original project's rules. Fixes that also apply to the original belong in [DragDay7/DarkReign](https://github.com/DragDay7/DarkReign).
 
 ## Credits
 
-- **DragDay7** — project creator, direction, testing, and maintenance.
+- **DragDay7** — creator of the engine reconstruction that this fork is built on.
+- **[wickatz](https://github.com/wickatz)** — direction and testing of this fork.
+- **Claude** (Anthropic) — wrote the changes in this fork, under wickatz's direction.
+- Third-party parts, including stb_image, dav1d, Real-ESRGAN and RIFE — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Original *Dark Reign: The Future of War* created by Auran and published by Activision.
 
-> Developed with AI assistance, with human direction, review, and testing.
+> The original project and this fork were both developed with AI assistance.
 
 ## License & Legal Notice
 
