@@ -26,6 +26,7 @@ std::uint8_t* Sprite_Pixmap(const SPRITE* sprite, int frame, int rotation);
 void Sprite_Section(const SPRITE* sprite, int index, int* x, int* y);
 int Sprite_Hotspot(const SPRITE* sprite, int index, int frame, int rotation, int* x, int* y);
 const char* Sprite_Name(const SPRITE* sprite);
+const SPRITE* Sprite_Loaded(const char* name); // By its full name. Null when it is not in memory.
 int Sprite_MaxYSize();
 int Sprite_CompareGeometry(const SPRITE* first, const SPRITE* second);
 int Sprite_CopyFree(SPRITE* dest, SPRITE* source);

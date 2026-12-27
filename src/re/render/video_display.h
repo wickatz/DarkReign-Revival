@@ -89,7 +89,9 @@ inline constexpr Resolution FitResolution(Resolution size, Resolution limit) {
     return size;
 }
 
+// Zero is automatic: about as much of the battlefield as the original game showed.
 inline constexpr int FitScale(int scale, Resolution limit) {
+    if (scale <= 0) scale = limit.height / 540;
     return std::clamp(scale, 1, std::clamp(std::min(limit.width / 640, limit.height / 480), 1, 4));
 }
 

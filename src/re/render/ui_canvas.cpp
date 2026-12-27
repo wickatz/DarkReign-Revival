@@ -4,6 +4,7 @@
 #include "net/net_zlib.h"
 #include "render/backbuf.h"
 #include "render/hd_art.h"
+#include "render/hd_battle.h"
 
 #include <algorithm>
 #include <array>
@@ -77,6 +78,7 @@ struct State {
     bool smooth_map{};
     bool menu{};
     std::vector<std::uint8_t> pixels, map, smoothed;
+    std::vector<std::uint32_t> colors; // Empty without full colour. See Colors().
     int map_w{}, map_h{};
     View interface_view, map_view;
     const View* view{};
@@ -90,6 +92,7 @@ struct State {
     std::array<std::uint8_t, 64> value{};
     std::array<SavedVideoColor, 256> palette{};
     std::vector<std::uint8_t> under_cursor;
+    std::vector<std::uint32_t> colors_under_cursor;
     Rect cursor{};
 };
 State state;
@@ -98,6 +101,26 @@ State state;
 std::array<SavedVideoColor, 256> menu_palette{};
 
 std::uint8_t* pixel(int x, int y) { return state.pixels.data() + static_cast<std::size_t>(y) * state.width + x; }
+std::uint32_t* full_color(int x, int y) { return state.colors.empty() ? nullptr : state.colors.data() + static_cast<std::size_t>(y) * state.width + x; }
+
+std::uint32_t entry_color(std::uint8_t index) {
+    const auto& c = saved_video_palette[index];
+    return 0xFF000000U | static_cast<std::uint32_t>(c.red) << 16 | static_cast<std::uint32_t>(c.green) << 8 | c.blue;
+}
+
+std::uint32_t mix_colors(std::uint32_t under, std::uint32_t over, int alpha) {
+    std::uint32_t result = 0xFF000000U;
+    for (const int shift : {0, 8, 16}) {
+        const int from = under >> shift & 255, to = over >> shift & 255;
+        result |= static_cast<std::uint32_t>(from + (to - from) * alpha / 255) << shift;
+    }
+    return result;
+}
+
+// Palette colours now cover this place.
+void drop_colors(int x, int y, int count) {
+    if (auto* colors = full_color(x, y)) std::fill_n(colors, count, 0U);
+}
 
 // ---------------------------------------------------------------- colours
 
@@ -139,8 +162,10 @@ std::uint8_t closest(float r, float g, float b) {
     return static_cast<std::uint8_t>(best);
 }
 
-void blend(std::uint8_t& out, std::uint8_t index, int alpha) {
+// better: the pixel's place in state.colors, if any.
+void blend(std::uint8_t& out, std::uint32_t* better, std::uint8_t index, int alpha) {
     if (alpha <= 8) return;
+    if (better && *better) *better = alpha >= 247 ? 0 : mix_colors(*better, entry_color(index), alpha);
     if (alpha >= 247) { out = index; return; }
     const auto& under = state.palette[out];
     const auto& over = state.palette[index];
@@ -373,14 +398,22 @@ void draw(const Art& art, int x, int y, const Rect& clip) {
         const auto offset = static_cast<std::size_t>(row - y) * art.width + (area.left - x);
         auto* out = pixel(area.left, row);
         const int count = area.right - area.left;
-        if (art.alpha.empty()) std::memcpy(out, art.index.data() + offset, count);
-        else for (int i = 0; i < count; ++i) blend(out[i], art.index[offset + i], art.alpha[offset + i]);
+        if (art.alpha.empty()) {
+            std::memcpy(out, art.index.data() + offset, count);
+            drop_colors(area.left, row, count);
+        } else {
+            auto* better = full_color(area.left, row);
+            for (int i = 0; i < count; ++i) blend(out[i], better ? better + i : nullptr, art.index[offset + i], art.alpha[offset + i]);
+        }
     }
 }
 
 void fill(const Rect& area, int color) {
     if (area.empty()) return;
-    for (int y = area.top; y < area.bottom; ++y) std::memset(pixel(area.left, y), color, area.right - area.left);
+    for (int y = area.top; y < area.bottom; ++y) {
+        std::memset(pixel(area.left, y), color, area.right - area.left);
+        drop_colors(area.left, y, area.right - area.left);
+    }
 }
 
 // ---------------------------------------------------------------- pictures
@@ -718,7 +751,8 @@ void draw_text(const Rect& bounds, const Run& run, std::uint8_t shadow, const Sh
                 const std::uint8_t color = pass == fill ? shade(row) : pass == rim ? static_cast<std::uint8_t>(run.rim) : shadow;
                 const auto* alpha = (pass == fill && run.rim ? shape.core : shape.alpha).data() + static_cast<std::size_t>(row - y) * shape.width;
                 auto* out = pixel(area.left, row);
-                for (int column = area.left; column < area.right; ++column) blend(*out++, color, alpha[column - x]);
+                auto* better = full_color(area.left, row);
+                for (int column = area.left; column < area.right; ++column) blend(*out++, better ? better++ : nullptr, color, alpha[column - x]);
             }
             pen += text_width(run.face, run.text + i, 1, run.em) * run.stretch + run.spacing;
         }
@@ -729,7 +763,7 @@ void draw_text(const Rect& bounds, const Run& run, std::uint8_t shadow, const Sh
 
 // -------------------------------------------------------------------- setup
 
-bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map) {
+bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map, bool full_color) {
     if (width < frame_w || height < frame_h || frame_w < 640 || frame_h < 480) return false;
     try {
         state.pixels.assign(static_cast<std::size_t>(width) * height, 0);
@@ -763,6 +797,9 @@ bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, b
         map.logical_top = top_bar;
         map.text_scale = std::max<double>(map_scale, view.scale_y);
         map.bounds = {0, map.origin_y, view_w, height};
+        if (full_color) state.colors.assign(state.pixels.size(), 0);
+        // At its original size the battlefield has no room for more detail.
+        if (full_color && map_scale > 1) hd_battle::Configure(state.map_w - side_bar, state.map_h - top_bar, map_scale);
     } catch (const std::bad_alloc&) {
         Disable();
         return false;
@@ -823,12 +860,19 @@ void Picture(const std::uint8_t* pixels, int source_width, int source_height, in
     paint(whole, place.area, place.inner, pixel(place.area.left, place.area.top), state.width);
 }
 
-void Disable() { state = {}; }
+void Disable() {
+    state = {};
+    hd_battle::Disable();
+}
 bool Active() noexcept { return state.active; }
 int Width() noexcept { return state.width; }
 int Height() noexcept { return state.height; }
 const std::uint8_t* Pixels() noexcept { return state.pixels.data(); }
-void Clear() { std::fill(state.pixels.begin(), state.pixels.end(), 0); }
+const std::uint32_t* Colors() noexcept { return state.colors.empty() ? nullptr : state.colors.data(); }
+void Clear() {
+    std::ranges::fill(state.pixels, std::uint8_t{});
+    std::ranges::fill(state.colors, 0U);
+}
 
 void ClearToBlack() {
     if (!Menu() || state.suspended) return;
@@ -888,7 +932,14 @@ void BeginMapOverlay() {
     const auto area = state.map_view.bounds;
     const std::uint8_t* source = state.map.data() + static_cast<std::size_t>(top_bar) * state.map_w;
     int pitch = state.map_w, scale = state.map_scale;
-    if (state.smooth_map && scale >= 2) {
+    if (hd_battle::Active()) {
+        const int width = area.right - area.left, frame = (state.map_w - side_bar) * scale;
+        for (int y = area.top; y < area.bottom; ++y)
+            std::memcpy(full_color(area.left, y), hd_battle::Pixels() + static_cast<std::size_t>(y - area.top) * frame, width * sizeof(std::uint32_t));
+    } else {
+        for (int y = area.top; y < area.bottom; ++y) drop_colors(area.left, y, area.right - area.left);
+    }
+    if (state.smooth_map && scale >= 2 && !hd_battle::Active()) {
         // Scale2x keeps every pixel a palette colour, so it works on the indexed frame.
         const int w = state.map_w - side_bar, h = state.map_h - top_bar;
         state.smoothed.resize(static_cast<std::size_t>(w) * h * 4);
@@ -995,8 +1046,12 @@ void Circle(const Clip* clip, int x, int y, int radius, int color) {
 void Remap(const Clip* clip, int x, int y, int width, int height, const std::uint8_t* colors) {
     const auto area = intersect(state.view->Clipped(clip), state.view->Area(x, y, width, height));
     if (area.empty()) return;
-    for (int row = area.top; row < area.bottom; ++row)
+    const auto* tint = state.colors.empty() ? nullptr : &hd_battle::FindTint(colors);
+    for (int row = area.top; row < area.bottom; ++row) {
         for (auto *out = pixel(area.left, row), *end = out + (area.right - area.left); out != end; ++out) *out = colors[*out];
+        if (tint)
+            for (auto *out = full_color(area.left, row), *end = out + (area.right - area.left); out != end; ++out) if (*out) *out = (*tint)(*out);
+    }
 }
 
 void RemapTriangle(const Clip* clip, int x, int y, int width, int height, const std::uint8_t* colors) {
@@ -1011,7 +1066,11 @@ void RemapTriangle(const Clip* clip, int x, int y, int width, int height, const 
         const int extent = static_cast<int>(std::lround(w * (1 - along)));
         const int from = std::max(bounds.left, width < 0 ? area.right - extent : area.left);
         const int to = std::min(bounds.right, width < 0 ? area.right : area.left + extent);
-        for (int column = from; column < to; ++column) { auto& out = *pixel(column, row); out = colors[out]; }
+        for (int column = from; column < to; ++column) {
+            auto& out = *pixel(column, row);
+            out = colors[out];
+            if (auto* better = full_color(column, row); better && *better) *better = hd_battle::FindTint(colors)(*better);
+        }
     }
 }
 
@@ -1024,6 +1083,7 @@ void Radar(const Clip* clip, int x, int y, const TILE_BITMAP* source, int width,
             const int from_x = std::clamp(static_cast<int>((column + 0.5 - view.X(x)) / view.scale_x), 0, source->width - 1);
             auto& out = *pixel(column, row);
             out = palette_remaps[(table[source->pixels[from_y * source->width + from_x]] << 8) | out];
+            drop_colors(column, row, 1);
         }
     }
 }
@@ -1050,6 +1110,22 @@ void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int
         else for (int i = 0; i < width; ++i) out[i] = keyed && !in[i] ? 0 : colors[in[i]];
     }
     draw(artwork(crop, width, height, area.right - area.left, area.bottom - area.top, keyed), area.left, area.top, bounds);
+}
+
+void Sprite(const Clip* clip, int x, int y, const std::uint8_t* source, int width, int height,
+            const std::uint8_t* colors, int effect) {
+    if (state.colors.empty()) return;
+    const auto area = state.view->Area(x, y, width, height), visible = intersect(area, state.view->Clipped(clip));
+    if (visible.empty()) return;
+    const auto* icon = hd_battle::FindIcon(source, width, height, area.right - area.left, area.bottom - area.top, colors, effect);
+    if (!icon) return;
+    for (int row = visible.top; row < visible.bottom; ++row) {
+        const auto* in = icon->pixels.data() + static_cast<std::size_t>(row - area.top) * icon->width + (visible.left - area.left);
+        const auto* under = pixel(visible.left, row);
+        auto* out = full_color(visible.left, row);
+        for (int i = 0; i < visible.right - visible.left; ++i)
+            if (const int alpha = static_cast<int>(in[i] >> 24)) out[i] = mix_colors(out[i] ? out[i] : entry_color(under[i]), in[i], alpha);
+    }
 }
 
 bool Text(const Clip* clip, int x, int y, const char* string, int length, int width, const SheetFont& font, bool shadowed,
@@ -1111,8 +1187,12 @@ void DrawCursor(int x, int y, double fraction_x, double fraction_y, const TILE_B
     if (area.empty() || !cursor || !cursor->pixels) { state.cursor = {}; return; }
     const int width = area.right - area.left;
     state.under_cursor.resize(static_cast<std::size_t>(width) * (area.bottom - area.top));
-    for (int row = area.top; row < area.bottom; ++row)
-        std::memcpy(state.under_cursor.data() + static_cast<std::size_t>(row - area.top) * width, pixel(area.left, row), width);
+    if (!state.colors.empty()) state.colors_under_cursor.resize(state.under_cursor.size());
+    for (int row = area.top; row < area.bottom; ++row) {
+        const auto at = static_cast<std::size_t>(row - area.top) * width;
+        std::memcpy(state.under_cursor.data() + at, pixel(area.left, row), width);
+        if (const auto* colors = full_color(area.left, row)) std::copy_n(colors, width, state.colors_under_cursor.data() + at);
+    }
     refresh_palette();
     static std::vector<std::uint8_t> image(32 * 32);
     for (int row = 0; row < 32; ++row) std::memcpy(image.data() + row * 32, cursor->pixels + row * cursor->width, 32);
@@ -1123,8 +1203,11 @@ void RestoreCursor() {
     const auto area = state.cursor;
     if (area.empty()) return;
     const int width = area.right - area.left;
-    for (int row = area.top; row < area.bottom; ++row)
-        std::memcpy(pixel(area.left, row), state.under_cursor.data() + static_cast<std::size_t>(row - area.top) * width, width);
+    for (int row = area.top; row < area.bottom; ++row) {
+        const auto at = static_cast<std::size_t>(row - area.top) * width;
+        std::memcpy(pixel(area.left, row), state.under_cursor.data() + at, width);
+        if (auto* colors = full_color(area.left, row)) std::copy_n(state.colors_under_cursor.data() + at, width, colors);
+    }
     state.cursor = {};
 }
 

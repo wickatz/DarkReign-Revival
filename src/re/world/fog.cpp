@@ -15,6 +15,7 @@
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "core/dk_numeric.h"
+#include "render/hd_battle.h"
 #include "render/graph.h"
 #include "render/graph_blit.h"
 #include "core/line.h"
@@ -336,7 +337,9 @@ void Fog_Display(int team) {
         Graph_BmpFogBuffer(backbuffer, &clip, dirty_grid(), -view_x_offset(),
                            row * 24 - view_y_offset() + 32, scanline_stride, 24,
                            fog_scanlines_vec.data());
+        hd_battle::Fog(-view_x_offset(), row * 24 - view_y_offset() + 32, scanline_stride, 24, fog_scanlines_vec.data());
     }
+    hd_battle::FinishFog();
 }
 
 void Fog_BuildFogTilemap(int team) {

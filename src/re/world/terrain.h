@@ -10,6 +10,8 @@ VECTOR3* Vector_AddAssign(VECTOR3* out, const VECTOR3* other);
 VECTOR3* Vector_UnitAssign(VECTOR3* vector);
 VECTOR3* Vector_Scale(VECTOR3* vector, float factor);
 double Vector_Dot(const VECTOR3* left, const VECTOR3* right);
+// The light at 16 points of a tile, 8 pixels apart, as 8.8 fixed point shade table steps.
+void Terrain_TileShades(std::int32_t x, std::int32_t y, std::uint32_t (&samples)[16]);
 void Terrain_ShadeTile(std::int32_t x, std::int32_t y, std::uint8_t* pixels);
 std::int32_t Terrain_ShadedAverageTileColor(std::int32_t x, std::int32_t y);
 std::int32_t Terrain_ShadedAverageSeenTileColor(std::int32_t x, std::int32_t y);

@@ -10,6 +10,7 @@
 #include "core/dk_globals.h"
 #include "audio/gamemsg.h"
 #include "core/genllist.h"
+#include "render/hd_battle.h"
 #include "render/graph.h"
 #include "render/graph_blit.h"
 #include "world/map.h"
@@ -367,6 +368,8 @@ void VORTEX_apply_effect(VORTEX_EFFECT* vortex, float rotation) {
     auto* destination = backbuffer->pixels + add(multiply(backbuffer->width, screen_top), x);
     VORTEX_apply_pitched(destination, source, static_cast<unsigned>(u), static_cast<unsigned>(v),
         static_cast<unsigned>(du), static_cast<unsigned>(dv), top, bottom, left, right, backbuffer->width);
+    hd_battle::Swirl(source, x, y, left, top, right, bottom, static_cast<unsigned>(u) + static_cast<unsigned>(du) * static_cast<unsigned>(left),
+        static_cast<unsigned>(v) + static_cast<unsigned>(dv) * static_cast<unsigned>(left), static_cast<unsigned>(du), static_cast<unsigned>(dv));
 }
 
 } // namespace dk

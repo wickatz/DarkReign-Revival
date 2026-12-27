@@ -1,4 +1,5 @@
 #include "render/video.h"
+#include "render/hd_battle.h"
 #include "render/ui_canvas.h"
 #include "render/backbuf.h"
 #include "render/video_display.h"
@@ -124,13 +125,14 @@ struct SdlState {
     bool app_registered = false;
     bool borderless_fullscreen = false;
     int display_index = -1;
-    int preferred_scale = 1;
+    int preferred_scale = 0;
     int display_scale = 1;
     int ui_scale = 0;
     int canvas_width = 0; // Zero while frames are shown directly.
     int canvas_height = 0;
     int canvas_map_scale = 1;
     bool canvas_smooth = false;
+    bool full_color = false; // The canvas also holds colours outside the palette.
     bool menu_mode = false;
     double cursor_fraction_x = 0;
     double cursor_fraction_y = 0;
@@ -162,6 +164,8 @@ struct SdlState {
     std::vector<std::uint8_t> primary_buffer;
     std::vector<std::uint8_t> canvas_back;
     std::vector<std::uint8_t> canvas_front;
+    std::vector<std::uint32_t> colors_back; // See ui_canvas::Colors.
+    std::vector<std::uint32_t> colors_front;
     std::vector<std::uint32_t> rgba_buffer;
     std::array<std::uint32_t, 256> palette_argb{};
     bool palette_dirty = true;
@@ -601,7 +605,7 @@ bool use_gpu_indexed_locked(ScalingFilter filter) noexcept {
     (void)filter;
     return false;
 #else
-    return g_sdl.offscreen_depth == 8 && !linear_filter(filter);
+    return g_sdl.offscreen_depth == 8 && !linear_filter(filter) && !g_sdl.full_color;
 #endif
 }
 
@@ -862,6 +866,7 @@ void expand_primary_to_canvas_locked() {
         for (int x = 0; x < g_sdl.canvas_width; ++x)
             out[x] = in[static_cast<std::int64_t>(x) * g_sdl.frame_width / g_sdl.canvas_width];
     }
+    std::ranges::fill(g_sdl.colors_front, 0U);
 }
 
 void convert_primary_to_rgba_locked() {
@@ -870,6 +875,14 @@ void convert_primary_to_rgba_locked() {
         Video_ConvertIndexedToArgb(g_sdl.rgba_buffer.data(), g_sdl.canvas_front.data(),
                                    g_sdl.canvas_width, g_sdl.canvas_height, g_sdl.canvas_width,
                                    g_sdl.palette_argb.data());
+        const int level = brightness() > 0 ? static_cast<int>(brightness()) : 5;
+        for (std::size_t i = 0; i < g_sdl.colors_front.size(); ++i) {
+            const auto color = g_sdl.colors_front[i];
+            if (!color) continue;
+            g_sdl.rgba_buffer[i] = level == 5 ? color
+                : Video_PackPaletteEntry(static_cast<std::uint8_t>(color >> 16), static_cast<std::uint8_t>(color >> 8),
+                                         static_cast<std::uint8_t>(color), level);
+        }
     } else if (g_sdl.offscreen_depth == 8) {
         Video_ConvertIndexedToArgb(g_sdl.rgba_buffer.data(), g_sdl.primary_buffer.data(),
                                    g_sdl.frame_width, g_sdl.frame_height, g_sdl.frame_pitch,
@@ -969,6 +982,9 @@ void release_frame_locked() {
     g_sdl.canvas_width = g_sdl.canvas_height = 0;
     g_sdl.canvas_back.clear();
     g_sdl.canvas_front.clear();
+    g_sdl.colors_back.clear();
+    g_sdl.colors_front.clear();
+    g_sdl.full_color = false;
     g_sdl.offscreen_buffer.clear();
     g_sdl.back_buffer.clear();
     g_sdl.primary_buffer.clear();
@@ -1193,7 +1209,7 @@ HWND__* Video_CreateWindow(HINSTANCE__* instance, const char* class_name, const 
 
     g_sdl.borderless_fullscreen = cfg.fullscreen;
     g_sdl.display_index = -1;
-    g_sdl.preferred_scale = scale;
+    g_sdl.preferred_scale = scale > 1 ? scale : 0; // One is also what an unset option reads as.
     g_sdl.scaling_filter = ScalingFilter::Off;
     g_sdl.windowed_settings = {initial, cfg.borderless ? DisplayMode::Borderless : DisplayMode::Windowed,
                               scale, 0, window_display()};
@@ -1331,6 +1347,7 @@ int flip_pages_locked() {
     }
     g_sdl.primary_buffer.swap(g_sdl.back_buffer);
     g_sdl.canvas_front.swap(g_sdl.canvas_back);
+    g_sdl.colors_front.swap(g_sdl.colors_back);
     convert_primary_to_rgba_locked();
     present_locked(true);
     video_error() = 0;
@@ -1890,13 +1907,20 @@ bool Video_ResizeFrame(int w, int h) {
     if (w > (std::numeric_limits<int>::max)() / bytes_per_pixel) return false;
     const int new_pitch = w * bytes_per_pixel;
     const auto rows = static_cast<std::size_t>(h);
+    const bool full_color = canvas_w && !menu && hd_battle::Available();
+    // Until the new frame is ready, a failure must leave the old format in place.
+    struct FormatChange {
+        bool previous = g_sdl.full_color, done = false;
+        ~FormatChange() { if (!done) g_sdl.full_color = previous; }
+    } format;
+    g_sdl.full_color = full_color;
     const bool indexed = use_gpu_indexed_locked();
     if (static_cast<std::size_t>(out_h) > g_sdl.rgba_buffer.max_size() / out_w ||
         rows > g_sdl.offscreen_buffer.max_size() / new_pitch) return false;
 
     // Prepare the CPU buffers before replacing the current frame texture.
     std::vector<std::uint8_t> offscreen, back, primary, canvas_back, canvas_front;
-    std::vector<std::uint32_t> rgba;
+    std::vector<std::uint32_t> rgba, colors_back, colors_front;
     try {
         const auto surface_bytes = static_cast<std::size_t>(new_pitch) * rows;
         offscreen.resize(surface_bytes);
@@ -1908,22 +1932,29 @@ bool Video_ResizeFrame(int w, int h) {
         }
         canvas_back.resize(static_cast<std::size_t>(canvas_w) * canvas_h);
         canvas_front.resize(static_cast<std::size_t>(canvas_w) * canvas_h);
+        if (full_color) {
+            colors_back.resize(canvas_back.size());
+            colors_front.resize(canvas_front.size());
+        }
     } catch (const std::bad_alloc&) {
         return false;
     }
 
     std::string error;
     if (!allocate_output_texture(out_w, out_h, g_sdl.scaling_filter, error)) return false;
+    format.done = true;
     const bool smooth = g_sdl.scaling_filter != ScalingFilter::Off;
     ui_canvas::Disable();
     if (canvas_w && !(menu ? ui_canvas::ConfigureMenu(canvas_w, canvas_h)
-                           : ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth))) return false;
+                           : ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth, full_color))) return false;
     g_sdl.canvas_width = canvas_w;
     g_sdl.canvas_height = canvas_h;
     g_sdl.canvas_map_scale = g_sdl.display_scale;
     g_sdl.canvas_smooth = smooth;
     g_sdl.canvas_back.swap(canvas_back);
     g_sdl.canvas_front.swap(canvas_front);
+    g_sdl.colors_back.swap(colors_back);
+    g_sdl.colors_front.swap(colors_front);
 
     g_sdl.offscreen_buffer.swap(offscreen);
     g_sdl.back_buffer.swap(back);
@@ -2065,6 +2096,7 @@ int Video_BlitOffScreen() {
     }
     std::memcpy(g_sdl.back_buffer.data(), g_sdl.offscreen_buffer.data(), g_sdl.offscreen_buffer.size());
     if (g_sdl.canvas_width) std::memcpy(g_sdl.canvas_back.data(), ui_canvas::Pixels(), g_sdl.canvas_back.size());
+    if (g_sdl.full_color) std::copy_n(ui_canvas::Colors(), g_sdl.colors_back.size(), g_sdl.colors_back.data());
     video_error() = 0;
     return 0;
 }

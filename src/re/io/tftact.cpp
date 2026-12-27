@@ -540,7 +540,7 @@ bool Textfile_LoadDisplaySettings(sdl_video::DisplaySettings& settings) {
     if (!width || !height) return false;
     settings.resolution = {width, height};
     settings.mode = static_cast<DisplayMode>(read_int(display_section, "Mode", 0, 0, static_cast<int>(DisplayMode::Fullscreen)));
-    settings.scale = read_int(display_section, "Scale", 1, 1, 4);
+    settings.scale = read_int(display_section, "Scale", 0, 0, 4);
     settings.ui_scale = read_int(display_section, "UIScale", 0, 0, sdl_video::max_ui_scale);
     settings.screen = profile_int(display_section, "Screen", 0);
     char filter_name[16];

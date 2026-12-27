@@ -861,6 +861,7 @@ void Graph_BmpRleSpriteRender(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GR
             else if (!on_black[i]) on_black[i] = opaque_black;
         }
         ui_canvas::Blit(clip, x, y, &black, 0, 0, width, height, true, nullptr);
+        if (encoding == 0) ui_canvas::Sprite(clip, x, y, source, width, height, colors, effect);
     }
     const int left = clip ? std::max(clip->x, 0) : 0;
     const int top = clip ? std::max(clip->y, 0) : 0;

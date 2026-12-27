@@ -8,6 +8,7 @@
 #include "core/tlog.h"
 
 #include "io/packman.h"
+#include "render/hd_battle.h"
 #include "core/str.h"
 
 #include <algorithm>
@@ -61,6 +62,7 @@ void free_header(SPRITE* sprite) {
 void free_sprite_data(SPRITE* sprite) {
     assert_sprite(sprite != nullptr, 0x167, original_data::str_005CF150, original_data::str_005CF148);
     sprite_bytes() -= sprite->allocated_bytes;
+    hd_battle::Forget();
     free_data(sprite->image_indices);
     free_data(sprite->section_data);
     free_data(sprite->frame_geometry);
@@ -315,6 +317,12 @@ int Sprite_Hotspot(const SPRITE* sprite, int index, int frame, int rotation, int
 const char* Sprite_Name(const SPRITE* sprite) {
     assert_sprite(sprite != nullptr, 0x207, original_data::str_005CF464, original_data::str_005CF45C);
     return sprite->name;
+}
+
+const SPRITE* Sprite_Loaded(const char* name) {
+    for (const auto* sprite = sprite_head(); sprite; sprite = sprite->next)
+        if (!::_stricmp(name, sprite->name)) return sprite;
+    return nullptr;
 }
 
 void Save_GetSprites() {

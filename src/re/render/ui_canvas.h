@@ -15,7 +15,8 @@ namespace dk::ui_canvas {
 
 // width/height: window pixels. frame_w/frame_h: logical interface frame.
 // map_scale: window pixels per battlefield pixel.
-bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map);
+// full_color: also keep Colors(), and show the battlefield from hd_battle in it.
+bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map, bool full_color);
 // Menus keep their 640x480 layout, enlarged and centred. The margins continue
 // the background picture.
 bool ConfigureMenu(int width, int height);
@@ -27,6 +28,9 @@ double ScaleY() noexcept;
 int Width() noexcept;
 int Height() noexcept;
 const std::uint8_t* Pixels() noexcept;
+// 0xAARRGGBB for every pixel that has a better colour than its palette entry, or
+// zero. Null without full colour.
+const std::uint32_t* Colors() noexcept;
 void Clear();
 void ClearToBlack(); // Colour 0 is not black in every movie.
 
@@ -65,6 +69,9 @@ void Radar(const Clip* clip, int x, int y, const TILE_BITMAP* source, int width,
 // keyed: colour 0 is transparent. colors: optional 256-entry remap.
 void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int sy, int width, int height,
           bool keyed, const std::uint8_t* colors);
+// Puts the high-resolution version of a sprite, if there is one, over the copy just drawn with Blit.
+void Sprite(const Clip* clip, int x, int y, const std::uint8_t* source, int width, int height,
+            const std::uint8_t* colors, int effect);
 // A font drawn on one sheet: `offsets` and `widths` are indexed by character.
 struct SheetFont {
     const std::uint8_t* pixels;

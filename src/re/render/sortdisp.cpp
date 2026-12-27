@@ -9,6 +9,7 @@
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "render/graph.h"
+#include "render/hd_battle.h"
 #include "render/sprite.h"
 
 #include <algorithm>
@@ -507,6 +508,7 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
             const auto* pixels = Sprite_Pixmap(sprite, frame_id, rotation);
             Graph_BmpRleSpriteRender(backbuffer, clip_rect(), dirty_grid(), x, y, pixels,
                 width, height, colors, caps, type);
+            hd_battle::Sprite(sprite, frame_id, rotation, x, y, colors, type);
         }
     };
 

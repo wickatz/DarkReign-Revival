@@ -93,13 +93,16 @@ class Graph:
         return self.add("Resize", [x, "", self.constant(np.array([1, 1, factor, factor], np.float32))],
                         mode="nearest", coordinate_transformation_mode="asymmetric", nearest_mode="floor")
 
-    def session(self, result):
+    def model(self, result):
         shape = [1, 3, None, None]
         graph = helper.make_graph(
             self.nodes + [helper.make_node("Identity", [result], ["y"])], "upscale",
             [helper.make_tensor_value_info("x", TensorProto.FLOAT, shape)],
             [helper.make_tensor_value_info("y", TensorProto.FLOAT, shape)], self.constants)
-        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=8)
+        return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=8)
+
+    def session(self, result):
+        model = self.model(result)
         options = onnxruntime.SessionOptions()
         options.enable_cpu_mem_arena = False  # It would keep memory for every picture size seen.
         return onnxruntime.InferenceSession(model.SerializeToString(), options, providers=["CPUExecutionProvider"])
@@ -109,8 +112,8 @@ def layer_count(weights):
     return 1 + max(int(name.split(".")[1]) for name in weights if name.startswith("body."))
 
 
-def picture_network(models):
-    """RRDBNet: slow and detailed."""
+def picture_model(models):
+    """RRDBNet: slow and detailed. Returns the graph and its result."""
     weights, graph = load_weights(models / "RealESRGAN_x4plus.pth"), Graph()
     convolve = lambda x, layer: graph.convolve(x, weights, layer)
     leaky = lambda x: graph.add("LeakyRelu", [x], alpha=0.2)
@@ -129,7 +132,12 @@ def picture_network(models):
     x = graph.add("Add", [first, convolve(x, "conv_body")])
     x = leaky(convolve(graph.enlarge(x, 2), "conv_up1"))
     x = leaky(convolve(graph.enlarge(x, 2), "conv_up2"))
-    return graph.session(convolve(leaky(convolve(x, "conv_hr")), "conv_last"))
+    return graph, convolve(leaky(convolve(x, "conv_hr")), "conv_last")
+
+
+def picture_network(models):
+    graph, result = picture_model(models)
+    return graph.session(result)
 
 
 def movie_network(models):

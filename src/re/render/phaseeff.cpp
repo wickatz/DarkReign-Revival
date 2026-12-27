@@ -5,6 +5,7 @@
 
 #include "render/backbuf.h"
 #include "core/dk_numeric.h"
+#include "render/hd_battle.h"
 #include "render/graph.h"
 #include "render/graph_blit.h"
 #include "world/map.h"
@@ -73,6 +74,7 @@ void draw_node(const PHASE_EFFECT* effect) {
     if (auto* backbuffer = Backbuf_GetBackbuffer()) {
         blitshiftclip_pitched(backbuffer->pixels, map, scratch(), x, y, side, 0, 32,
             Map_ViewPixelXSize() - 1, 32 + Map_ViewPixelYSize() - 1, backbuffer->width);
+        hd_battle::Distort(map, x, y, side, side);
     }
 }
 

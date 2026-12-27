@@ -1,14 +1,17 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
-// Optional high-resolution versions of the menu artwork.
+// Optional high-resolution versions of the game's artwork.
 //
-// They are made from the player's own copy of the game by
-// tools/upscale_menu_art.py and kept in <game data>/upscaled/menus.hd. Each
-// picture is found by a fingerprint of the original pixels, so nothing else
-// needs to know which file an image came from.
+// They are made from the player's own copy of the game by the scripts
+// tools/upscale_menu_art.py and tools/upscale_game_art.py, and kept in
+// <game data>/upscaled. Each picture is found by a fingerprint of the original
+// pixels, so nothing else needs to know which file an image came from.
 namespace dk::hd_art {
 
 struct Picture {
@@ -18,7 +21,22 @@ struct Picture {
 
 std::uint64_t Fingerprint(const std::uint8_t* pixels, int width, int height) noexcept;
 
-// The most recent picture stays decoded. Null when there is no such picture.
+class Pack {
+public:
+    explicit Pack(const char* name);
+    bool Contains(std::uint64_t fingerprint) const { return entries_.contains(fingerprint); }
+    bool Empty() const { return entries_.empty(); }
+    // False when there is no such picture.
+    bool Load(std::uint64_t fingerprint, Picture& picture);
+
+private:
+    struct Entry { std::uint32_t offset, size; };
+    struct CloseFile { void operator()(std::FILE* file) const { std::fclose(file); } };
+    std::unique_ptr<std::FILE, CloseFile> file_;
+    std::unordered_map<std::uint64_t, Entry> entries_;
+};
+
+// A picture for the menus. The most recent one stays decoded. Null when there is none.
 const Picture* Find(std::uint64_t fingerprint);
 
 } // namespace dk::hd_art

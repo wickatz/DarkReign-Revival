@@ -262,7 +262,7 @@ double Vector_Dot(const VECTOR3* left, const VECTOR3* right) {
            static_cast<double>(right->x) * left->x;
 }
 
-void Terrain_ShadeTile(std::int32_t x, std::int32_t y, std::uint8_t* pixels) {
+void Terrain_TileShades(std::int32_t x, std::int32_t y, std::uint32_t (&samples)[16]) {
     const auto mid = tile_shades(x, y, original_data::str_005C4D34, 0x1D5);
     const auto left = x > 0 ? tile_shades(x - 1, y, original_data::str_005C4D58, 0x1D7) : left_edge_shades(mid);
     const auto right = x < map_width() - 1 ? tile_shades(x + 1, y, original_data::str_005C4D7C, 0x1DC) :
@@ -309,7 +309,6 @@ void Terrain_ShadeTile(std::int32_t x, std::int32_t y, std::uint8_t* pixels) {
             offsets[row][col] = static_cast<std::uint32_t>(shade_offsets()[indices[row][col]]);
         }
     }
-    std::uint32_t samples[16];
     for (unsigned row = 1; row <= 4; ++row) {
         for (unsigned col = 1; col <= 4; ++col) {
             const auto cross = offsets[row][col - 1] + offsets[row][col + 1] +
@@ -319,6 +318,11 @@ void Terrain_ShadeTile(std::int32_t x, std::int32_t y, std::uint8_t* pixels) {
             samples[(row - 1) * 4 + col - 1] = (cross * 4U + offsets[row][col] * 36U + corners * 3U) >> 6U;
         }
     }
+}
+
+void Terrain_ShadeTile(std::int32_t x, std::int32_t y, std::uint8_t* pixels) {
+    std::uint32_t samples[16];
+    Terrain_TileShades(x, y, samples);
     blend_shaded_tile(pixels, samples);
 }
 

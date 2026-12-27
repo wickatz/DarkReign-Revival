@@ -12,6 +12,7 @@
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "world/fog.h"
+#include "render/hd_battle.h"
 #include "render/graph.h"
 #include "render/graph_blit.h"
 #include "core/line.h"
@@ -371,6 +372,7 @@ void Swaves_Draw() {
             if (x >= 0 && x + side < right && y >= 32 && y + side < bottom) {
                 if (auto* backbuffer = Backbuf_GetBackbuffer()) {
                     blitshift_pitched(backbuffer->pixels, frame_maps()[frame], scratch(), x, y, side, backbuffer->width);
+                    hd_battle::Distort(frame_maps()[frame], x, y, side, side & ~3);
                 }
             }
         }

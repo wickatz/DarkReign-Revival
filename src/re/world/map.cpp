@@ -7,6 +7,7 @@
 #include "render/backbuf.h"
 #include "render/display.h"
 #include "core/error.h"
+#include "render/hd_battle.h"
 #include "render/graph.h"
 #include "core/tlog.h"
 
@@ -533,6 +534,7 @@ std::int32_t Map_ReadyToDraw() {
 }
 
 void Map_DisplayMapView() {
+    if (hd_battle::BeginView(cache_cols, cache_rows)) Map_ForceRedrawNextDisplay();
     const int cache_count = cache_cols * cache_rows;
     if (animation_enabled()) {
         tile_animation_stepper.advance(Timer_get_ms(), animations(), animation_count(), animation_delay(),
@@ -581,10 +583,12 @@ void Map_DisplayMapView() {
     if (draw_w < viewport_pixel_w) {
         Graph_BmpFilledBox(buffer, map_clip_rectangle, map_dirty_grid,
                            draw_w, 32, viewport_pixel_w - draw_w, viewport_pixel_h, 0);
+        hd_battle::Black(draw_w, 32, viewport_pixel_w - draw_w, viewport_pixel_h);
     }
     if (draw_h < viewport_pixel_h && draw_w > 0) {
         Graph_BmpFilledBox(buffer, map_clip_rectangle, map_dirty_grid,
                            0, 32 + draw_h, draw_w, viewport_pixel_h - draw_h, 0);
+        hd_battle::Black(0, 32 + draw_h, draw_w, viewport_pixel_h - draw_h);
     }
 
     const int buf_w = cache_cols * 24;
@@ -598,11 +602,13 @@ void Map_DisplayMapView() {
     const auto copy = [buffer](int x, int y, int from_x, int from_y, int w, int h) {
         Graph_BmpCopy(buffer, map_clip_rectangle, map_dirty_grid, x, y,
                       &map_terrain_buffer, from_x, from_y, w, h);
+        hd_battle::CopyGround(x, y, from_x, from_y, w, h);
     };
     if (width > 0 && height > 0) copy(0, 32, source_x, source_y, width, height);
     if (wrap_width > 0 && height > 0) copy(width, 32, 0, source_y, wrap_width, height);
     if (width > 0 && wrap_height > 0) copy(0, height + 32, source_x, 0, width, wrap_height);
     if (wrap_width > 0 && wrap_height > 0) copy(width, height + 32, 0, 0, wrap_width, wrap_height);
+    hd_battle::FinishGround(static_cast<int>(view_x_offset()), static_cast<int>(view_y_offset()), draw_w, draw_h);
 }
 
 void Map_MouseViewConvert(std::int32_t x, std::int32_t y, std::int32_t* tile_x,
@@ -641,6 +647,11 @@ std::uint32_t Map_DrawTile(std::int32_t x, std::int32_t y, std::int32_t column,
     const auto result = Tile_Pixmap(&bitmap, mip, tile);
     tile_cache_vec[index] = static_cast<std::uint8_t>(result == 4 ? 0 : result);
     Terrain_ShadeTile(x, y, bitmap.pixels);
+    if (hd_battle::Active()) {
+        std::uint32_t shades[16];
+        Terrain_TileShades(x, y, shades);
+        hd_battle::DrawTile(column, row, tile, shades);
+    }
     ::dk::Graph_BmpCopy(&map_terrain_buffer, 0,
                               0, column * 24, row * 24, &bitmap, 0, 0, bitmap.width, bitmap.height);
     return result;

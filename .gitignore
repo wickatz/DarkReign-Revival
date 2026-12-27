@@ -1,6 +1,6 @@
 /artifacts/
 /runtime/
-# Made from the game's artwork by tools/upscale_menu_art.py.
+# Made from the game's artwork by tools/upscale_menu_art.py and tools/upscale_game_art.py.
 /upscaled/
 *.hd
 __pycache__/

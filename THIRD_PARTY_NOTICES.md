@@ -80,7 +80,7 @@ freely, subject to the following restrictions:
 ## External Build & Runtime Dependencies (Fetched Locally, Not Bundled)
 
 - **Real-ESRGAN network weights** (downloaded by the user for
-  `tools/upscale_menu_art.py`) — BSD-3-Clause License. Copyright (c) 2021, Xintao Wang.
+  `tools/upscale_menu_art.py` and `tools/upscale_game_art.py`) — BSD-3-Clause License. Copyright (c) 2021, Xintao Wang.
 - **Microsoft Detours 4.0.1** (fetched by `tools/project.py` for the comparison
   harness) — MIT License. Copyright (c) Microsoft Corporation.
 - **SDL2 (`release-2.32.10`)** (fetched by `tools/project.py` and statically

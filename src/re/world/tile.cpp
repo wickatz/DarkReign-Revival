@@ -1,4 +1,5 @@
 #include "world/tile.h"
+#include "render/hd_battle.h"
 #include "core/dk_globals.h"
 #include "core/dk_data.h"
 #include "core/debug.h"
@@ -220,6 +221,7 @@ std::int32_t Tile_Init(const char* filename) {
 }
 
 void Tile_Done() {
+    hd_battle::Forget();
     for (std::uintptr_t mip = 0; mip < 4; ++mip) {
         for (std::uintptr_t texture = 0; texture < 16; ++texture) {
             for (std::uintptr_t variant = 0; variant < 8; ++variant) {
@@ -278,6 +280,27 @@ std::uint32_t Tile_Pixmap(TILE_BITMAP* bitmap, std::uint32_t mip, std::uint32_t 
         blends[mip](bitmap->pixels, masks, pixels[0], pixels[1], pixels[2], pixels[3]);
     }
     return mip;
+}
+
+void Tile_Layers(std::uint32_t id, TILE_LAYERS* layers) {
+    // The same choices as Tile_Pixmap at full detail.
+    const auto variant = (id >> 18U) & 7U;
+    std::uint32_t zero_mask = 0;
+    bool plain = true;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto texture = (id >> (i * 4U)) & 15U;
+        layers->textures[i] = texture_pixmaps()[variant * 16U + texture];
+        if (!texture) zero_mask |= 1U << i;
+        plain &= texture == (id & 15U);
+    }
+    layers->weights = nullptr;
+    if (plain) {
+        if (zero_mask) layers->textures[0] = blank_pixmaps()[variant * 8U + ((id >> 21U) & 7U)];
+        return;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        if (zero_mask & (1U << i)) layers->textures[i] = mixed_blank_pixmaps()[(variant & 3U) * 16U + zero_mask];
+    layers->weights = blend_masks()[((id >> 16U) & 3U) * 16U + zero_mask];
 }
 
 std::uint32_t Tile_AvgColor(std::uint32_t id) {
