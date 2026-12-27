@@ -27,7 +27,7 @@ struct FilterProgram {
     X(glTexImage2D) X(glTexSubImage2D) X(glActiveTexture) X(glCreateShader) X(glShaderSource) \
     X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) \
     X(glLinkProgram) X(glGetProgramiv) X(glGetProgramInfoLog) X(glDeleteShader) X(glDeleteProgram) \
-    X(glUseProgram) X(glGetAttribLocation) X(glGetUniformLocation) X(glUniform1i) X(glUniform2f) \
+    X(glUseProgram) X(glGetAttribLocation) X(glGetUniformLocation) X(glUniform1i) X(glUniform1f) X(glUniform2f) X(glEnable) X(glBlendFunc) \
     X(glEnableVertexAttribArray) X(glDisableVertexAttribArray) X(glVertexAttribPointer) X(glDrawArrays)
 
 struct GlesFunctions {

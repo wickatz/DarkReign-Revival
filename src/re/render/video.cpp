@@ -170,6 +170,11 @@ struct SdlState {
     std::vector<std::uint32_t> rgba_buffer;
     std::array<std::uint32_t, 256> palette_argb{};
     bool palette_dirty = true;
+
+    // A movie picture over the frame: shown, or dissolving since `movie_since`.
+    enum class Picture { None, Appearing, Shown, Held, Leaving } movie_picture = Picture::None;
+    bool movie_fills = false;
+    Uint64 movie_since = 0;
 };
 
 SdlState g_sdl;
@@ -625,6 +630,35 @@ bool allocate_output_texture(int w, int h, ScalingFilter filter, std::string& er
     return true;
 }
 
+using MoviePicture = SdlState::Picture;
+constexpr Uint64 kPictureAppearMs = 150, kPictureLeaveMs = 350;
+
+void draw_movie_picture_locked() {
+    if (g_sdl.movie_picture == MoviePicture::None) return;
+    const auto elapsed = SDL_GetTicks64() - g_sdl.movie_since;
+    float opacity = 1;
+    if (g_sdl.movie_picture == MoviePicture::Appearing) {
+        opacity = std::min(1.0F, static_cast<float>(elapsed) / kPictureAppearMs);
+        if (elapsed >= kPictureAppearMs) g_sdl.movie_picture = MoviePicture::Shown;
+    } else if (g_sdl.movie_picture == MoviePicture::Leaving) {
+        opacity = 1 - std::min(1.0F, static_cast<float>(elapsed) / kPictureLeaveMs);
+        if (elapsed >= kPictureLeaveMs) {
+            g_sdl.movie_picture = MoviePicture::None;
+            g_sdl.presenter.ReleaseVideo();
+            return;
+        }
+    }
+    const int level = brightness() > 0 ? static_cast<int>(brightness()) : 5;
+    g_sdl.presenter.DrawVideo(g_sdl.drawable_width, g_sdl.drawable_height, g_sdl.movie_fills, opacity, static_cast<float>(level) / 5);
+}
+
+// The frame behind a finished movie has been replaced.
+void leave_movie_picture_locked() {
+    if (g_sdl.movie_picture != MoviePicture::Held) return;
+    g_sdl.movie_picture = MoviePicture::Leaving;
+    g_sdl.movie_since = SDL_GetTicks64();
+}
+
 bool present_locked(bool pace_flip, std::string* error = nullptr) {
     const bool indexed = use_gpu_indexed_locked();
     if (!g_sdl.presenter.HasFrame() ||
@@ -647,6 +681,7 @@ bool present_locked(bool pace_flip, std::string* error = nullptr) {
                                       g_sdl.palette_dirty, g_sdl.viewport, g_sdl.drawable_height, detail)
         : g_sdl.presenter.Draw(g_sdl.rgba_buffer.data(), g_sdl.viewport, g_sdl.drawable_height, detail);
     if (indexed && drawn) g_sdl.palette_dirty = false;
+    if (drawn) draw_movie_picture_locked();
     if (!drawn || !g_sdl.presenter.Swap(detail)) {
         if (detail == &g_sdl.startup_present_error) g_sdl.startup_present_failed = true;
         return false;
@@ -988,6 +1023,8 @@ void report_video_failure(HWND window, const std::string& detail) {
 }
 
 void release_frame_locked() {
+    g_sdl.presenter.ReleaseVideo();
+    g_sdl.movie_picture = MoviePicture::None;
     g_sdl.presenter.ReleaseFrame();
     ui_canvas::Disable();
     g_sdl.canvas_width = g_sdl.canvas_height = 0;
@@ -1360,6 +1397,7 @@ int flip_pages_locked() {
     g_sdl.canvas_front.swap(g_sdl.canvas_back);
     g_sdl.colors_front.swap(g_sdl.colors_back);
     convert_primary_to_rgba_locked();
+    leave_movie_picture_locked();
     present_locked(true);
     video_error() = 0;
     return 0;
@@ -1803,7 +1841,7 @@ bool Video_PumpEvents(bool wait_for_focus, void (*on_focus_change)(bool focused)
             update_window_rect_locked();
             queue_gameplay_resize();
         }
-        if (need_present || g_sdl.present_dirty) present_locked(false);
+        if (need_present || g_sdl.present_dirty || g_sdl.movie_picture == MoviePicture::Leaving) present_locked(false);
     } else if (!quit_requested) {
         Video_ServicePendingPresent();
     }
@@ -2127,6 +2165,24 @@ int Video_FlipMovieFrame(const PALETTEENTRY* colors) {
     // Apply the palette to the new frame without presenting the old frame again.
     set_palette_locked(colors, 0, 256);
     return flip_pages_locked();
+}
+
+bool Video_ShowPicture(const video_gl::VideoPicture& picture, bool fill) {
+    std::lock_guard<std::mutex> lock(g_sdl.mutex);
+    if (!is_main_thread() || !initialized() || !g_sdl.presenter.SetVideo(picture)) return false;
+    if (g_sdl.movie_picture == MoviePicture::None) {
+        g_sdl.movie_picture = fill ? MoviePicture::Appearing : MoviePicture::Shown;
+        g_sdl.movie_since = SDL_GetTicks64();
+    } else if (g_sdl.movie_picture != MoviePicture::Appearing) {
+        g_sdl.movie_picture = MoviePicture::Shown;
+    }
+    g_sdl.movie_fills = fill;
+    return present_locked(false);
+}
+
+void Video_EndPictures() {
+    std::lock_guard<std::mutex> lock(g_sdl.mutex);
+    if (g_sdl.movie_picture != MoviePicture::None) g_sdl.movie_picture = MoviePicture::Held;
 }
 
 void Video_Set_Brightness_Level(int value) {

@@ -330,6 +330,70 @@ void test_shader_filters() {
     }
 }
 
+// A movie picture is cropped or centred, drawn over the frame, and leaves the frame's own textures alone.
+void test_movie_pictures() {
+    using namespace dk::video_gl;
+    std::string info, error;
+    struct Context {
+        SDL_Window* window;
+        Presenter presenter;
+        ~Context() { presenter.Close(); SDL_DestroyWindow(window); }
+    } context{Presenter::CreateGlWindow("Movie picture readback", 160, 80, SDL_WINDOW_HIDDEN, error), {}};
+    if (!context.window || !context.presenter.Open(context.window, info, error)) throw std::runtime_error(error);
+    int w{}, h{};
+    SDL_GL_GetDrawableSize(context.window, &w, &h);
+    require(w == 160 && h == 80, "Expected a 160x80 drawable");
+    const auto read = reinterpret_cast<decltype(&glReadPixels)>(SDL_GL_GetProcAddress("glReadPixels"));
+    const auto near = [&](int x, int y, std::array<int, 3> wanted, const char* message) {
+        std::array<std::uint8_t, 4> pixel{};
+        read(x, h - 1 - y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(pixel[i] - wanted[i]) <= 3) continue;
+            std::fprintf(stderr, "%d,%d: %d %d %d\n", x, y, pixel[0], pixel[1], pixel[2]);
+            throw std::runtime_error(message);
+        }
+    };
+    std::array<std::uint8_t, 16> indices;
+    indices.fill(7);
+    std::array<std::uint32_t, 256> palette{};
+    palette[7] = 0xFF000000U | 100U << 16 | 60U << 8 | 20U;
+    const auto background = [&] {
+        require(context.presenter.DrawIndexed(indices.data(), palette.data(), true, {0, 0, w, h}, h, &error), error.c_str());
+    };
+    require(context.presenter.AllocateFrame(4, 4, false, error, FrameFormat::Indexed8), error.c_str());
+
+    // 64x48: white above and red below, with green in the unused end of each row.
+    constexpr int width = 64, height = 48, stride = 96;
+    std::vector<std::uint8_t> y(stride * height, 173), u(stride / 2 * height / 2, 42), v(stride / 2 * height / 2, 26);
+    for (int row = 0; row < height; ++row) std::fill_n(y.data() + row * stride, width, row < height / 2 ? 235 : 63);
+    for (int row = 0; row < height / 2; ++row) {
+        std::fill_n(u.data() + row * stride / 2, width / 2, row < height / 4 ? 128 : 102);
+        std::fill_n(v.data() + row * stride / 2, width / 2, row < height / 4 ? 128 : 240);
+    }
+    const VideoPicture picture{{y.data(), u.data(), v.data()}, {stride, stride / 2, stride / 2}, width, height};
+    background();
+    require(context.presenter.SetVideo(picture), "Movie picture was refused");
+    require(context.presenter.DrawVideo(w, h, false, 1, 1), "Movie picture was not drawn");
+    near(10, 40, {0, 0, 0}, "Expected black beside a 4:3 picture");
+    near(80, 15, {255, 255, 255}, "Wrong white");
+    near(80, 65, {255, 0, 0}, "Wrong red");
+    near(131, 15, {255, 255, 255}, "The end of a row leaked into the picture");
+    background();
+    near(80, 40, {100, 60, 20}, "The frame lost its textures");
+    require(context.presenter.DrawVideo(w, h, true, 1, 1), "Movie picture was not drawn");
+    near(1, 10, {255, 255, 255}, "Expected a picture that fills the window");
+    near(158, 70, {255, 0, 0}, "Expected a picture that fills the window");
+    background();
+    require(context.presenter.DrawVideo(w, h, true, .5F, 1), "Movie picture was not drawn");
+    near(80, 15, {178, 158, 138}, "Wrong blend");
+    background();
+    require(context.presenter.DrawVideo(w, h, true, 1, .6F), "Movie picture was not drawn");
+    near(80, 15, {153, 153, 153}, "Wrong brightness");
+    context.presenter.ReleaseVideo();
+    background();
+    near(80, 40, {100, 60, 20}, "The frame lost its textures");
+}
+
 void test_index_only_scaling() {
     const std::array<std::uint8_t, 6> source{1, 127, 0, 255, 0, 1};
     std::array<std::uint8_t, 4> indexed{};
@@ -395,6 +459,7 @@ int main(int argc, char** argv) {
         Video_DestroyWindow();
         require(SDL_InitSubSystem(SDL_INIT_VIDEO) == 0, "Could not initialize video for the shader-only probe");
         test_shader_filters();
+        test_movie_pictures();
         std::puts("PASS indexed GLES readback, palette/brightness, page flip, scaling and fallbacks");
         return 0;
     } catch (const std::exception& e) {

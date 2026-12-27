@@ -260,12 +260,14 @@ int main() {
         using dk::movie::Playback;
         using dk::movie::playback_timing;
         const auto cube = playback_timing("shell\\CUBE_IN.SMK", 90ms, Playback::menu_transition);
+        const auto smooth_cube = playback_timing("shell\\CUBE_IN.SMK", 90ms, Playback::menu_transition, true);
         const auto transition = playback_timing("shell/other.smk", 90ms, Playback::menu_transition);
         const auto imperial = playback_timing("BRIEF_I.SMK", 90ms, Playback::standard);
         const auto freedom = playback_timing("shell/brief_f.smk", 90ms, Playback::standard);
         const auto intro = playback_timing("intro.smk", 90ms, Playback::intro);
         const auto cutscene = playback_timing("cube_in.smk", 90ms, Playback::standard);
         CHECK(cube.speed == 3 && cube.interval == 30ms && cube.paced);
+        CHECK(smooth_cube.speed == 2 && smooth_cube.interval == 45ms && smooth_cube.paced);
         CHECK(transition.speed == 2 && transition.interval == 45ms && !transition.paced);
         CHECK(imperial.speed == 1 && imperial.interval == 62'500us && imperial.paced);
         CHECK(freedom.speed == 1 && freedom.interval == 62'500us && freedom.paced);

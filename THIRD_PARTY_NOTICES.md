@@ -97,6 +97,11 @@ freely, subject to the following restrictions:
   `tools/patches/libsmacker-bounded-records.patch` is applied locally. The
   local test package does not provide the source and relinking materials
   required to redistribute a statically linked build.
+- **dav1d (`1.5.1`, `42b2b24fb8819f1ed3643aa9cf2a62f03868e3aa`)** (optional,
+  statically linked when `DARKREIGN_DAV1D_ROOT` is set) —
+  [BSD-2-Clause](https://code.videolan.org/videolan/dav1d/-/blob/1.5.1/COPYING).
+  Copyright © 2018-2025, VideoLAN and dav1d authors. It plays the optional
+  high-resolution movies. Binary packages must include its licence text.
 - **ANet 0.10** (Activision / Dan Kegel) — [LGPL 2.1 or later](src/re/third_party/anet/LICENSE).
   The required sources are vendored in `src/re/third_party/anet/` with the
   DarkReignRE `portmaster-mp v3` changes applied (see commit `04b683a7`).

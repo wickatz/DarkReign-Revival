@@ -1,11 +1,11 @@
 #include "platform/video_gl_filters.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdio>
 #include <cstring>
 #ifdef DARKREIGN_PORTMASTER
-#include <algorithm>
 #include <cmath>
 #endif
 #include <new>
@@ -311,6 +311,10 @@ bool Presenter::DrawIndexed(const std::uint8_t*, const std::uint32_t*, bool, Vie
     return false;
 }
 
+bool Presenter::SetVideo(const VideoPicture&) { return false; }
+bool Presenter::DrawVideo(int, int, bool, float, float) { return false; }
+void Presenter::ReleaseVideo() {}
+
 bool Presenter::Swap(std::string* error) {
     if (!context_ || SDL_GL_GetCurrentContext() != context_) {
         if (error) *error = "frame swap: desktop OpenGL context is not current";
@@ -440,6 +444,32 @@ const char* GlesFragmentShaderSource() noexcept {
            "}\n";
 }
 
+// Dark scenes of the original movies rest on a grey of up to 12 instead of black, so the darkest shades are deepened.
+constexpr const char* video_fragment_shader =
+    "#version 100\n"
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "varying vec2 v_uv;\n"
+    "uniform sampler2D u_y, u_u, u_v;\n"
+    "uniform vec2 u_span, u_size, u_used;\n"
+    "uniform float u_opacity, u_brightness;\n"
+    "void main() {\n"
+    "    vec2 at = 0.5 + (v_uv - 0.5) * u_span;\n"
+    "    vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));\n"
+    "    vec2 y_at = clamp(at, 0.5 / u_size, 1.0 - 0.5 / u_size) * vec2(u_used.x, 1.0);\n"
+    "    vec2 c_at = clamp(at, 1.0 / u_size, 1.0 - 1.0 / u_size) * vec2(u_used.y, 1.0);\n"
+    "    float y = 1.16438 * (texture2D(u_y, y_at).r - 0.0627451);\n"
+    "    float u = texture2D(u_u, c_at).r - 0.501961;\n"
+    "    float v = texture2D(u_v, c_at).r - 0.501961;\n"
+    "    vec3 c = vec3(y + 1.79274 * v, y - 0.213249 * u - 0.532909 * v, y + 2.1124 * u);\n"
+    "    c = max(c, 0.0);\n"
+    "    c *= 1.04 * c / (c + 0.04) * u_brightness * inside.x * inside.y;\n"
+    "    gl_FragColor = vec4(min(c, 1.0), u_opacity);\n"
+    "}\n";
+
 const char* GlesIndexedFragmentShaderSource() noexcept {
     return "#version 100\n"
            "precision mediump float;\n"
@@ -554,6 +584,7 @@ void Presenter::Close() {
     if (context_) {
         const bool context_current = SDL_GL_GetCurrentContext() == context_ || SDL_GL_MakeCurrent(window_, context_) == 0;
         if (gles_ && context_current) {
+            ReleaseVideo();
             ReleaseFrame();
             if (program_) gles_->glDeleteProgram(program_);
             if (indexed_program_) gles_->glDeleteProgram(indexed_program_);
@@ -694,6 +725,107 @@ bool Presenter::DrawGlesFrame(Viewport viewport, int drawable_height, FrameForma
     }
     if (error) *error = GlesError("GLES frame upload/draw", code);
     return false;
+}
+
+bool Presenter::SetVideo(const VideoPicture& picture) {
+    if (!gles_ || SDL_GL_GetCurrentContext() != context_) return false;
+    auto& api = *gles_;
+    if (!video_program_) {
+        std::string error;
+        const auto vertex = CompileShader(api, GL_VERTEX_SHADER, GlesVertexShaderSource(), error);
+        const bool linked = vertex && LinkProgram(api, vertex, video_fragment_shader, video_program_, error);
+        if (vertex) api.glDeleteShader(vertex);
+        if (!linked) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "High-resolution movies are unavailable: %s", error.c_str());
+            return false;
+        }
+        api.glUseProgram(video_program_);
+        constexpr const char* samplers[]{"u_y", "u_u", "u_v"};
+        for (int i = 0; i < 3; ++i) api.glUniform1i(api.glGetUniformLocation(video_program_, samplers[i]), i);
+        api.glGenTextures(3, video_textures_);
+    }
+    const bool resized = picture.width != video_width_ || picture.height != video_height_ ||
+                         !std::equal(video_strides_, video_strides_ + 3, picture.strides);
+    api.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int i = 0; i < 3; ++i) {
+        api.glActiveTexture(GL_TEXTURE0 + i);
+        api.glBindTexture(GL_TEXTURE_2D, video_textures_[i]);
+        // GLES 2 cannot skip row padding, so it is uploaded and left undrawn.
+        const int rows = i ? (picture.height + 1) / 2 : picture.height;
+        if (resized) {
+            api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            api.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            api.glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, picture.strides[i], rows, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE,
+                             picture.planes[i]);
+        } else {
+            api.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, picture.strides[i], rows, GL_LUMINANCE, GL_UNSIGNED_BYTE, picture.planes[i]);
+        }
+        video_strides_[i] = picture.strides[i];
+    }
+    video_width_ = picture.width;
+    video_height_ = picture.height;
+    api.glActiveTexture(GL_TEXTURE0);
+    return true;
+}
+
+bool Presenter::DrawVideo(int drawable_width, int drawable_height, bool fill, float opacity, float brightness) {
+    if (!gles_ || !video_width_ || drawable_width <= 0 || drawable_height <= 0 || SDL_GL_GetCurrentContext() != context_) return false;
+    auto& api = *gles_;
+    for (int i = 0; i < 3; ++i) {
+        api.glActiveTexture(GL_TEXTURE0 + i);
+        api.glBindTexture(GL_TEXTURE_2D, video_textures_[i]);
+    }
+    api.glUseProgram(video_program_);
+    const auto uniform = [&](const char* name) { return api.glGetUniformLocation(video_program_, name); };
+    // How much of the picture the window spans, along each side.
+    const float across = static_cast<float>(drawable_width) / static_cast<float>(video_width_);
+    const float down = static_cast<float>(drawable_height) / static_cast<float>(video_height_);
+    const float scale = fill ? std::max(across, down) : std::min(across, down);
+    api.glUniform2f(uniform("u_span"), across / scale, down / scale);
+    api.glUniform2f(uniform("u_size"), static_cast<float>(video_width_), static_cast<float>(video_height_));
+    api.glUniform2f(uniform("u_used"), static_cast<float>(video_width_) / static_cast<float>(video_strides_[0]),
+                    static_cast<float>(video_width_) / 2 / static_cast<float>(video_strides_[1]));
+    api.glUniform1f(uniform("u_opacity"), opacity);
+    api.glUniform1f(uniform("u_brightness"), brightness);
+    api.glEnable(GL_BLEND);
+    api.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    api.glViewport(0, 0, drawable_width, drawable_height);
+    constexpr GLfloat positions[]{-1, 1, -1, -1, 1, 1, 1, -1};
+    constexpr GLfloat uvs[]{0, 0, 0, 1, 1, 0, 1, 1};
+    const auto position = static_cast<GLuint>(api.glGetAttribLocation(video_program_, "a_position"));
+    const auto uv = static_cast<GLuint>(api.glGetAttribLocation(video_program_, "a_uv"));
+    api.glEnableVertexAttribArray(position);
+    api.glEnableVertexAttribArray(uv);
+    api.glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, 0, positions);
+    api.glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, 0, uvs);
+    api.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    api.glDisableVertexAttribArray(position);
+    api.glDisableVertexAttribArray(uv);
+    api.glDisable(GL_BLEND);
+    RestoreTextures();
+    return true;
+}
+
+void Presenter::ReleaseVideo() {
+    if (gles_ && SDL_GL_GetCurrentContext() == context_) {
+        if (video_program_) gles_->glDeleteProgram(video_program_);
+        if (video_textures_[0]) gles_->glDeleteTextures(3, video_textures_);
+        RestoreTextures();
+    }
+    video_program_ = 0;
+    video_width_ = video_height_ = 0;
+    std::fill_n(video_textures_, 3, 0U);
+}
+
+// The other programs keep their textures bound between frames.
+void Presenter::RestoreTextures() {
+    auto& api = *gles_;
+    api.glActiveTexture(GL_TEXTURE1);
+    api.glBindTexture(GL_TEXTURE_2D, palette_texture_);
+    api.glActiveTexture(GL_TEXTURE0);
+    api.glBindTexture(GL_TEXTURE_2D, texture_);
 }
 
 bool Presenter::Swap(std::string* error) {

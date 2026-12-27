@@ -20,7 +20,7 @@ struct PlaybackTiming {
 };
 
 inline PlaybackTiming playback_timing(std::string_view path, std::chrono::microseconds authored,
-                                      Playback playback) {
+                                      Playback playback, bool smooth = false) {
     const auto separator = path.find_last_of("/\\");
     const auto basename = separator == std::string_view::npos ? path : path.substr(separator + 1);
     const auto matches = [](std::string_view text, std::string_view lower) {
@@ -36,7 +36,8 @@ inline PlaybackTiming playback_timing(std::string_view path, std::chrono::micros
         matches(basename.substr(0, 4), "cube") && matches(basename.substr(basename.size() - 4), ".smk");
     const bool briefing = playback == Playback::standard &&
         (matches(basename, "brief_f.smk") || matches(basename, "brief_i.smk"));
-    const int speed = cube ? 3 : menu_transition ? 2 : 1;
+    // smooth: the cube has pictures in between, and need not hurry past its steps.
+    const int speed = cube && !smooth ? 3 : menu_transition ? 2 : 1;
     const auto interval = briefing ? std::chrono::microseconds(62'500) :
         std::chrono::duration_cast<std::chrono::nanoseconds>(authored) / speed;
     return {speed, interval, briefing || cube};

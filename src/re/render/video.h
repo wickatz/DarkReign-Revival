@@ -13,6 +13,10 @@ struct tagPALETTEENTRY;
 union SDL_Event;
 #endif
 
+namespace dk::video_gl {
+struct VideoPicture;
+}
+
 namespace dk {
 
 using VideoDirectDraw = void (*)(void* pixels, int pitch, int height, void* context);
@@ -89,6 +93,11 @@ int Video_UnlockOffScreen();
 int Video_BlitOffScreen();
 int Video_FlipPages();
 int Video_FlipMovieFrame(const tagPALETTEENTRY* colors);
+// Shows a high-resolution movie picture over the current frame. fill: crop it to
+// the window. False when it cannot be shown.
+bool Video_ShowPicture(const video_gl::VideoPicture& picture, bool fill);
+// The last picture stays until the next frame is ready, then dissolves into it.
+void Video_EndPictures();
 int Video_SetPalette(const void* colors, int first, int count);
 void Video_Change_BitDepth(int depth);
 void Video_Set_Brightness_Level(int value);

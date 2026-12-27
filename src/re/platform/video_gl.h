@@ -20,6 +20,13 @@ struct Viewport {
     int x{}, y{}, w{}, h{};
 };
 
+// One 4:2:0 picture of a movie, BT.709 with 16 to 235 for black to white.
+struct VideoPicture {
+    const std::uint8_t* planes[3]{};
+    int strides[3]{};
+    int width{}, height{};
+};
+
 struct Point {
     int x{}, y{};
 };
@@ -57,6 +64,11 @@ public:
     bool Draw(const std::uint32_t* argb, Viewport viewport, int drawable_height, std::string* error = nullptr);
     bool DrawIndexed(const std::uint8_t* indices, const std::uint32_t* palette_argb, bool palette_dirty,
                      Viewport viewport, int drawable_height, std::string* error);
+    // A movie picture is drawn over the finished frame, across the whole
+    // drawable. fill: crop it to leave no margins. Not available on Windows.
+    bool SetVideo(const VideoPicture& picture);
+    bool DrawVideo(int drawable_width, int drawable_height, bool fill, float opacity, float brightness);
+    void ReleaseVideo();
     bool Swap(std::string* error = nullptr);
     int SwapInterval() const noexcept { return swap_interval_; }
     bool HasFrame() const noexcept { return texture_ != 0; }
@@ -82,6 +94,7 @@ private:
     bool check_frame_error_ = true;
 #ifndef _WIN32
     bool DrawGlesFrame(Viewport viewport, int drawable_height, FrameFormat format, std::string* error);
+    void RestoreTextures();
     GlesFunctions* gles_ = nullptr;
     unsigned program_ = 0;
     int position_location_ = -1;
@@ -91,6 +104,10 @@ private:
     int indexed_position_location_ = -1;
     int indexed_uv_location_ = -1;
     bool palette_uploaded_ = false;
+    unsigned video_program_ = 0;
+    unsigned video_textures_[3]{};
+    int video_width_ = 0, video_height_ = 0;
+    int video_strides_[3]{};
     FrameFormat frame_format_ = FrameFormat::Rgba;
 #endif
     int swap_interval_ = 0;

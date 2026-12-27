@@ -246,7 +246,7 @@ set(DARKREIGN_NATIVE_SOURCES
     io/tfweapon.cpp io/tfovl.cpp io/tfscen.cpp io/tfendcnd.cpp ai/ai.cpp ai/aip.cpp ai/ai_match.cpp ai/ai_parts.cpp
     ai/ai_debug.cpp ai/ai_team.cpp ai/aibuild.cpp save/save.cpp save/save_archive.cpp save/saveblk.cpp save/saveptr.cpp save/saveget.cpp
     ui/igiinit.cpp ui/igizone.cpp ui/igidisp.cpp ui/igievnt.cpp ui/briefing.cpp ui/edit.cpp ui/shell_chunks.cpp
-    ui/shell_cdrom.cpp ui/shell_redsmk.cpp platform/movie_backend.cpp ui/shell_redwin.cpp ui/shell.cpp ui/shell_settings.cpp core/tactics.cpp core/debug.cpp core/error.cpp
+    ui/shell_cdrom.cpp ui/shell_redsmk.cpp platform/movie_backend.cpp platform/movie_pictures.cpp ui/shell_redwin.cpp ui/shell.cpp ui/shell_settings.cpp core/tactics.cpp core/debug.cpp core/error.cpp
     core/tlog.cpp core/deb_cons.cpp core/getargs.cpp)
 list(TRANSFORM DARKREIGN_NATIVE_SOURCES PREPEND "src/re/")
 if(WIN32)
@@ -376,6 +376,16 @@ else()
         endif()
         set(darkreign_executable darkreign)
     endif()
+endif()
+
+# Optional decoder for high-resolution movies: a folder dav1d was installed to.
+set(DARKREIGN_DAV1D_ROOT "" CACHE PATH "Installed dav1d, to play the movies made by tools/upscale_movies.py")
+if(DARKREIGN_DAV1D_ROOT)
+    find_library(DARKREIGN_DAV1D_LIBRARY dav1d PATHS "${DARKREIGN_DAV1D_ROOT}/lib" "${DARKREIGN_DAV1D_ROOT}/lib64"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    target_include_directories(darkreign-engine SYSTEM PRIVATE "${DARKREIGN_DAV1D_ROOT}/include")
+    target_compile_definitions(darkreign-engine PRIVATE DARKREIGN_DAV1D=1)
+    target_link_libraries(darkreign-engine PUBLIC "${DARKREIGN_DAV1D_LIBRARY}")
 endif()
 
 # The reconstructed MultiMenu is linked only into the standalone target.

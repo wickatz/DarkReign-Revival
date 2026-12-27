@@ -9,6 +9,7 @@
 #include "platform/key.h"
 #include "platform/mouse.h"
 #include "platform/movie_backend.h"
+#include "platform/movie_pictures.h"
 #include "platform/movie_timing.h"
 #include "ui/shell_redwin.h"
 #include "core/tactics.h"
@@ -112,7 +113,8 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
     auto movie = open_movie(filename, true);
     if (!movie) return 0;
     const bool intro = playback == movie::Playback::intro;
-    const auto timing = movie::playback_timing(filename, std::chrono::microseconds(movie->frame_us()), playback);
+    auto pictures = !x && !y ? movie::Pictures::Open(filename, movie->frames()) : nullptr;
+    const auto timing = movie::playback_timing(filename, std::chrono::microseconds(movie->frame_us()), playback, pictures != nullptr);
     const bool adjusted = timing.speed != 1 || timing.paced;
     const int previous_cursor = Mouse_Vis(0);
     struct RestoreCursor {
@@ -131,6 +133,14 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
         MovieAudio sound(*movie, timing.speed);
         using Clock = std::chrono::steady_clock;
         auto deadline = Clock::now();
+        // A slow computer shows fewer pictures, not a slower movie.
+        auto last_shown = Clock::time_point{};
+        const auto show = [&](const video_gl::VideoPicture& picture, Clock::time_point until) {
+            constexpr auto longest_skip = std::chrono::milliseconds(100);
+            if (Clock::now() >= until && Clock::now() - last_shown < longest_skip) return true;
+            last_shown = Clock::now();
+            return Video_ShowPicture(picture, pictures->fills_window());
+        };
         for (;;) {
             auto* back = Backbuf_GetBackbuffer();
             if (!back) break;
@@ -139,10 +149,17 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
                 const auto* rgb = frame.palette + i * 3;
                 colors[i] = {rgb[0], rgb[1], rgb[2], 0};
             }
-            if (!adjusted) Video_SetPalette(colors, 0, 256);
+            const auto* picture = pictures ? pictures->Next() : nullptr;
+            // The original frame is still kept for whatever is drawn over it later.
+            const bool shown = picture && show(*picture, deadline + timing.interval / pictures->per_frame());
+            if (pictures && !shown) {
+                pictures.reset();
+                Video_EndPictures();
+            }
+            if (!adjusted && !shown) Video_SetPalette(colors, 0, 256);
             centered(*movie, back->pixels, std::min(back->width, screen_width),
                      std::min(back->height, screen_height), back->width, x, y, doubled ? 2 : 1);
-            if (ui_canvas::Menu()) {
+            if (ui_canvas::Menu() && !shown) {
                 const int scale = doubled ? 2 : 1, rows = std::min(2, movie->y_scale() * scale);
                 const int width = frame.width * scale, height = frame.height * rows;
                 ui_canvas::SetPalette(frame.palette, 3);
@@ -154,15 +171,30 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
             sound.submit(frame);
             const auto presenting = Clock::now();
             // Present without advancing the menu fade, which can overwrite the movie palette.
-            if (adjusted) {
+            if (shown) {
+                // Already on screen.
+            } else if (adjusted) {
                 if (Video_BlitOffScreen() || Video_FlipMovieFrame(colors)) break;
             } else {
                 Graph_PageUpdate();
             }
 
-            deadline = timing.next_deadline(deadline, presenting);
-            while (!(interrupted = movie_interrupted()) && Clock::now() < deadline)
+            constexpr auto long_stall = std::chrono::milliseconds(300);
+            deadline = shown && presenting - deadline < long_stall ? deadline + timing.interval
+                                                                    : timing.next_deadline(deadline, presenting);
+            unsigned step = 1;
+            while (!(interrupted = movie_interrupted()) && Clock::now() < deadline) {
+                const auto due = [&](unsigned at) { return deadline - timing.interval + timing.interval * at / pictures->per_frame(); };
+                if (pictures && step < pictures->per_frame() && Clock::now() >= due(step)) {
+                    if (const auto* between = pictures->Next()) show(*between, due(step + 1));
+                    ++step;
+                    continue;
+                }
+                if (pictures) pictures->Prepare();
                 SDL_Delay(1);
+            }
+            // Pictures whose time has passed are skipped, to stay with the sound.
+            for (; pictures && step < pictures->per_frame() && !interrupted; ++step) pictures->Next();
             if (interrupted) break;
             const auto next = movie->advance();
             if (next == movie::Movie::Step::end) interrupted = sound.drain();
@@ -171,6 +203,7 @@ int play_movie(const char* filename, int x, int y, movie::Playback playback) {
             if (next != movie::Movie::Step::frame) break;
         }
     }
+    if (pictures) Video_EndPictures();
     if (intro) clear_screen();
     if (interrupted) drain_skip_click();
     reset_input();
