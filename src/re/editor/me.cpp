@@ -1,4 +1,6 @@
 #include "editor/me.h"
+#include "editor/me_layout.h"
+#include "world/map.h"
 #include "core/method_table.h"
 #include <cctype>
 #include <cstdlib>
@@ -674,10 +676,11 @@ void UpdateDesktop(ME_EDITOR_PREFIX* editor, void*) {
 }
 
 void DrawAltitude(ME_EDITOR_PREFIX*, void*) {
-    const auto clip = MakeNativeRect(map_editor.map_object->rect.coordinates);
+    const auto clip = me_layout::MapView();
     auto convert = &::dk::Me_MapToScreen;
-    for (int row = 0; row < 20; ++row) {
-        for (int column = 0; column < 20; ++column) {
+    const int columns = Map_ViewPixelXSize() / 24 + 2, rows = Map_ViewPixelYSize() / 24 + 2;
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
             const int x = ::dk::view_pixel_origin.x / 24 + column;
             const int y = ::dk::view_pixel_origin.y / 24 + row;
             if (x < 0 || y < 0 || x >= ::dk::g_map_width || y >= ::dk::g_map_height) continue;

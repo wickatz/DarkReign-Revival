@@ -6,6 +6,7 @@
 #include "menus/mm_instant_io.h"
 #include <cstdio>
 
+#include "render/video.h"
 #include "render/backbuf.h"
 #include "platform/dk_platform.h"
 #include "core/dk_structs.h"
@@ -1003,7 +1004,7 @@ void DesktopTacticsDraw(Desktop* desktop, Layer* layer, const mm_instant_ui::Rec
 
 void DesktopTacticsDrawPre(Desktop* desktop, const DesktopFrameServices& services) {
     if (auto* palette = desktop->palette) {
-        services.fill_backbuffer(0, 0, 641, 481, desktop_clear_colour());
+        services.fill_backbuffer(0, 0, Video_OffScreenXSize() + 1, Video_OffScreenYSize() + 1, desktop_clear_colour());
         services.present();
         services.set_palette(palette, 0, 256);
     }
@@ -1022,7 +1023,7 @@ void DesktopTacticsShutdown(Desktop* desktop, const DesktopFrameServices& servic
     services.mouse_hide();
     const std::uint8_t black[0x300]{};
     services.set_palette(black, 0, 256);
-    services.fill_backbuffer(0, 0, 641, 481, 0);
+    services.fill_backbuffer(0, 0, Video_OffScreenXSize() + 1, Video_OffScreenYSize() + 1, 0);
     services.present();
     if (auto* palette = desktop->palette) services.release_palette(palette);
     DesktopShutdownInterface(desktop, nullptr);

@@ -582,8 +582,9 @@ void Font_XPrint(int x, int y, const char* string, int width_limit, int index,
         ++printed;
     }
     if (!colors) return;
-    if (ui_canvas::Mirrors(dest) && (ui_canvas::Menu() || index < 2) && // In the game, slot 2 holds the seven-segment digits.
-        ui_canvas::Text(clip, x, y, string, printed, position, ui_canvas::SheetFont(font), !ui_canvas::Menu(), colors)) {
+    const bool menu = ui_canvas::Menu() || ui_canvas::Editor();
+    if (ui_canvas::Mirrors(dest) && (menu || index < 2) && // In the game, slot 2 holds the seven-segment digits.
+        ui_canvas::Text(clip, x, y, string, printed, position, ui_canvas::SheetFont(font), !menu, colors)) {
         const ui_canvas::Suspend suspend;
         Graph_BmpOverlayXlate(dest, clip, font_dirty(), x, y, &buffer, 0, 0, width, font.height, colors);
         return;

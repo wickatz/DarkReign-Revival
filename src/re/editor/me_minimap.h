@@ -17,6 +17,7 @@ MeMiniMap* MeMiniMap_Construct(MeMiniMap*, void*, const char*, mm_instant::Layer
 MeMiniMap* MeMiniMap_Delete(MeMiniMap*, void*, unsigned flags);
 void MeMiniMap_Create(MeMiniMap*, void*);
 void MeMiniMap_Destroy(MeMiniMap*, void*);
+void MeMiniMap_Shift(MeMiniMap*, int dx, int dy); // After its layer has moved.
 void MeMiniMap_Draw(MeMiniMap*, void*);
 void MeMiniMap_UpdateAll(MeMiniMap*, void*);
 void MeMiniMap_UpdateTile(MeMiniMap*, void*, int x, int y);

@@ -1,4 +1,6 @@
 #include "editor/me_brush_object.h"
+#include "editor/me_layout.h"
+#include "world/map.h"
 #include "core/method_table.h"
 
 #include "render/backbuf.h"
@@ -27,6 +29,7 @@
 #include "render/sprite.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace dk::me_brush {
@@ -280,7 +283,7 @@ int IsNodeVisible(ObjectNode* node) {
     const auto& bounds = rect.coordinates;
     const int x = bounds.x - ::dk::view_pixel_origin.x;
     const int y = bounds.y - ::dk::view_pixel_origin.y;
-    return x >= 0 && y >= 0 && x + bounds.width <= 456 && y + bounds.height <= 456;
+    return x >= 0 && y >= 0 && x + bounds.width <= Map_ViewPixelXSize() + 8 && y + bounds.height <= Map_ViewPixelYSize() + 8;
 }
 
 void DrawFootprint(int x, int y, int width, int height, const std::uint8_t* status) {
@@ -304,7 +307,8 @@ void DrawTeamText(int x, int y, int id, int team, const char* id_shadow, const c
     NativePoint screen;
     Me_MapToScreen(&screen, &point);
     auto print = [&screen](const char* shadow, const char* format, int value) {
-        const auto* clip = map_object() ? &map_object()->rect : nullptr;
+        const auto view = me_layout::MapView();
+        const auto* clip = map_object() ? &view : nullptr;
         me_font::PrintFormat(map_editor.fonts[0], screen.x + 1, screen.y + 1, clip,
                              shadow, value);
         me_font::PrintFormat(map_editor.fonts[1], screen.x, screen.y, clip,
@@ -361,7 +365,7 @@ void ObjectBrushNewState(ME_OBJECT_BRUSH* brush, void*, int state) {
 }
 
 void ObjectBrushDisplay(ME_OBJECT_BRUSH* brush, void*, const Mouse* mouse) {
-    if (brush->base.state != 1 || (brush->base.flags & 2) || editor_big_map.zoom != 1) {
+    if (brush->base.state != 1 || (brush->base.flags & 2) || me_layout::OverviewZoom() != 1) {
         Display(&brush->base, nullptr, reinterpret_cast<const MeMouse*>(mouse));
         return;
     }
@@ -397,7 +401,7 @@ void ObjectBrushSetAI(ME_OBJECT_BRUSH*, void*, int tenacity, int autonomy, int p
 }
 
 void ObjectBrushPaint(ME_OBJECT_BRUSH* brush, void*, const Mouse* mouse) {
-    if (brush->base.state != 1 || editor_big_map.zoom != 1 || !brush->base.field_04) return;
+    if (brush->base.state != 1 || me_layout::OverviewZoom() != 1 || !brush->base.field_04) return;
     auto* list = static_cast<Layer*>(brush->base.field_04);
     auto* row = ScrollBoxRandomSelected(list, nullptr);
     if (!row) return;
@@ -415,8 +419,8 @@ void ObjectBrushPaint(ME_OBJECT_BRUSH* brush, void*, const Mouse* mouse) {
         (brush->shape == 2 && std::abs(dx) + std::abs(dy) <= extent);
     if (inside) {
         auto shifted = *reinterpret_cast<const MeMouse*>(mouse);
-        shifted.position.x += dx;
-        shifted.position.y += dy;
+        shifted.position.x += static_cast<int>(std::lround(me_layout::ScreenDistance(dx)));
+        shifted.position.y += static_cast<int>(std::lround(me_layout::ScreenDistance(dy)));
         paint(row, nullptr, reinterpret_cast<const Mouse*>(&shifted));
     }
 }

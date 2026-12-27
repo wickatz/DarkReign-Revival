@@ -1243,8 +1243,8 @@ static Layer* initialize_popup(Layer* layer, const NativePoint* size, InterfaceF
     layer->rect.vtable = layer->vtable - 2;
     const int width = size->x;
     const int height = size->y;
-    const int x = coordinate_difference(320, width / 2);
-    const int y = coordinate_difference(220, height / 2);
+    const int x = coordinate_difference(popup_centre_x, width / 2);
+    const int y = coordinate_difference(popup_centre_y, height / 2);
     layer->rect.coordinates = {x, y, width, height};
     String assigned;
     AssignString(&popup.heading, nullptr, &assigned, heading);

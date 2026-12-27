@@ -1,4 +1,5 @@
 #include "editor/me_brush_terrain.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 
 #include "render/backbuf.h"
@@ -166,12 +167,12 @@ void SetTextureMask(ME_BRUSH* brush, void*, int texture) {
 void DisplayMask(ME_BRUSH* brush, void*) {
     const auto* mask = data(brush).mask;
     if (!mask) return;
-    const int zoom = bigmap()->zoom;
-    const int extent = zoom * 40;
+    const int zoom = me_layout::OverviewZoom();
+    const int columns = zoom > 1 ? zoom * 40 : Map_ViewPixelXSize() / 12 + 2, rows = zoom > 1 ? zoom * 40 : Map_ViewPixelYSize() / 12 + 2;
     const int x0 = ::dk::view_pixel_origin.x / 12;
     const int y0 = ::dk::view_pixel_origin.y / 12;
-    for (int j = 0; j < extent; ++j) {
-        for (int i = 0; i < extent; ++i) {
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
             const int x = x0 + i;
             const int y = y0 + j;
             if (!inside(x, y, 2) || mask[y * map_width() * 2 + x]) continue;
@@ -208,7 +209,7 @@ void Display(ME_BRUSH* brush, void*, const MeMouse* mouse) {
     NativePoint screen;
     Me_MapQuarterTileToScreen(&screen, &position);
     const GRAPH_CLIP_RECT clip{brush->bounds.x, brush->bounds.y, brush->bounds.width, brush->bounds.height};
-    const auto zoom = bigmap()->zoom;
+    const auto zoom = me_layout::OverviewZoom();
     auto* backbuffer = Backbuf_GetBackbuffer();
     if (state.shape == 0) {
         const int extent = state.size * 24 / zoom + 1;
@@ -347,7 +348,7 @@ void Draw(ME_BRUSH* brush, void*, const MeMouse* mouse) {
     for (int y = center.y - size; y < center.y + size + extension; y += 2) {
         for (int x = center.x - size; x < center.x + size + extension; x += 2) {
             if (state.spray && static_cast<int>(random_word() & 255U) >= (12 - size) * 5) continue;
-            state.texture = mm_instant::ScrollBoxRandomSelectedIndex(static_cast<Layer*>(brush->field_04), nullptr);
+            state.texture = mm_instant::ScrollBoxRandomSelectedIndex(map_editor.textures, nullptr) & 15; // A row per variation.
             bool texture_allowed = true;
             if (!state.texture) {
                 const int tx = (x + 1) / 2;

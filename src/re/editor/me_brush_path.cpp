@@ -74,9 +74,9 @@ NativePoint screen_point(int x, int y) {
 
 NativePoint cursor_tile(const Mouse* mouse) {
     const auto& position = reinterpret_cast<const MeMouse*>(mouse)->position;
-    const auto cursor = MakeNativePoint(position.x + 12, position.y + 12);
+    const auto cursor = MakeNativePoint(position.x, position.y);
     NativePoint tile;
-    Me_ScreenToMapTile(&tile, &cursor);
+    Me_ScreenToMapTile2(&tile, &cursor);
     return tile;
 }
 

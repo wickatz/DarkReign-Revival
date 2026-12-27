@@ -701,6 +701,11 @@ void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const s
     }
 }
 
+int Cover(int effect) {
+    refresh_palette();
+    return static_cast<int>(std::lround((1 - state.cover[(effect < 5 ? 0 : 2) + (effect & 1 ? 0 : 1)]) * 255));
+}
+
 const Icon* FindIcon(const std::uint8_t* source, int source_width, int source_height, int width, int height,
                      const std::uint8_t* colors, int effect) {
     if (!Available() || effect > 1) return nullptr;

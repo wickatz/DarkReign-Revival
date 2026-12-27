@@ -130,7 +130,8 @@ struct SdlState {
     int ui_scale = 0;
     int canvas_width = 0; // Zero while frames are shown directly.
     int canvas_height = 0;
-    int canvas_map_scale = 1;
+    ui_canvas::MapScale canvas_map_scale;
+    int editor_zoom = 0; // See Video_SetEditorZoom.
     bool canvas_smooth = false;
     bool full_color = false; // The canvas also holds colours outside the palette.
     bool menu_mode = false;
@@ -443,6 +444,12 @@ bool canvas_supported(int drawable_w, int drawable_h) noexcept {
 }
 
 std::pair<int, int> gameplay_frame_size_for_drawable(int drawable_w, int drawable_h) noexcept {
+    if (g_sdl.editor_zoom) {
+        if (!canvas_supported(drawable_w, drawable_h)) return {640, 480};
+        const double scale = std::min(drawable_w / 640.0, drawable_h / 480.0);
+        return {std::max(640, static_cast<int>(std::lround(drawable_w / scale))),
+                std::max(480, static_cast<int>(std::lround(drawable_h / scale)))};
+    }
     if (canvas_supported(drawable_w, drawable_h)) {
         const double scale = sdl_video::FitUiScale(g_sdl.ui_scale, {drawable_w, drawable_h}) / 100.0;
         return {std::max(640, static_cast<int>(std::lround(drawable_w / scale))),
@@ -724,10 +731,14 @@ void fit_window_to_display(bool contain_position, bool center_position = false) 
     g_sdl.display_scale = sdl_video::FitScale(g_sdl.preferred_scale, capacity);
 }
 
+ui_canvas::MapScale map_scale() noexcept {
+    return g_sdl.editor_zoom ? ui_canvas::ZoomedOut(g_sdl.display_scale, g_sdl.editor_zoom) : ui_canvas::MapScale{g_sdl.display_scale};
+}
+
 bool gameplay_frame_stale(int w, int h, int drawable_w, int drawable_h) {
     if (w != g_sdl.frame_width || h != g_sdl.frame_height) return true;
     return g_sdl.canvas_width && (g_sdl.canvas_width != drawable_w || g_sdl.canvas_height != drawable_h ||
-                                  g_sdl.canvas_map_scale != g_sdl.display_scale ||
+                                  g_sdl.canvas_map_scale != map_scale() ||
                                   g_sdl.canvas_smooth != (g_sdl.scaling_filter != ScalingFilter::Off));
 }
 
@@ -1850,6 +1861,11 @@ void Video_SetDynamicGameplayMode(bool enabled) {
     }
 }
 
+void Video_SetEditorZoom(int zoom) {
+    std::lock_guard<std::mutex> lock(g_sdl.mutex);
+    g_sdl.editor_zoom = zoom;
+}
+
 void Video_SetMenuMode(bool enabled) {
     if (!is_main_thread()) return;
     {
@@ -1946,10 +1962,10 @@ bool Video_ResizeFrame(int w, int h) {
     const bool smooth = g_sdl.scaling_filter != ScalingFilter::Off;
     ui_canvas::Disable();
     if (canvas_w && !(menu ? ui_canvas::ConfigureMenu(canvas_w, canvas_h)
-                           : ui_canvas::Configure(canvas_w, canvas_h, w, h, g_sdl.display_scale, smooth, full_color))) return false;
+                           : ui_canvas::Configure(canvas_w, canvas_h, w, h, map_scale(), smooth, full_color))) return false;
     g_sdl.canvas_width = canvas_w;
     g_sdl.canvas_height = canvas_h;
-    g_sdl.canvas_map_scale = g_sdl.display_scale;
+    g_sdl.canvas_map_scale = map_scale();
     g_sdl.canvas_smooth = smooth;
     g_sdl.canvas_back.swap(canvas_back);
     g_sdl.canvas_front.swap(canvas_front);

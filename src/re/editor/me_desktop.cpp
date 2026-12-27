@@ -1,4 +1,6 @@
 #include "editor/me_desktop.h"
+#include "editor/me_layout.h"
+#include "render/ui_canvas.h"
 #include "core/method_table.h"
 #ifndef _WIN32
 #include "platform/dk_platform_posix.h"
@@ -80,10 +82,13 @@ const GRAPH_CLIP_RECT* view_clip() { return ::dk::map_clip_rectangle; }
 
 void draw_minimap() { MeMiniMap_Draw(map_editor.minimap, nullptr); }
 
-void brush_status(Mouse* mouse, char* buffer, const char* format) {
+void brush_display(Mouse* mouse) {
     auto* brush = active_editor_brush;
-    if (!(brush->flags & 1U)) return;
-    method<void (*)(void*, void*, Mouse*)>(brush, 0x24)(brush, nullptr, mouse);
+    if (brush->flags & 1U) method<void (*)(void*, void*, Mouse*)>(brush, 0x24)(brush, nullptr, mouse);
+}
+
+void brush_status(Mouse* mouse, char* buffer, const char* format) {
+    if (!(active_editor_brush->flags & 1U)) return;
     NativePoint point;
     ::dk::Me_ScreenToMap(&point, reinterpret_cast<const dk::mm_instant::NativePoint*>(mouse));
     std::sprintf(buffer, format, point.x, point.y, point.x / kTileSize, point.y / kTileSize);
@@ -122,7 +127,8 @@ void save_screenshot() {
     static unsigned screenshot_sequence{};
     std::sprintf(filename, original_data::str_005FFF78, screenshot_sequence++);
     Graph_PaletteGet(palette, 0, 256);
-    Graph_SavePCX(filename, Backbuf_GetBackbuffer(), palette);
+    const auto frame = ui_canvas::Frame();
+    Graph_SavePCX(filename, &frame, palette);
 }
 
 void append_banner_row(Layer* box, InterfaceFont* font, const char* value) {
@@ -250,11 +256,11 @@ int signed_nibble(unsigned packed, unsigned shift) {
 NativePoint mouse_building_tile(Mouse* mouse, BUILDING_TYPE* type) {
     const auto flags = type->placement;
     const auto& position = reinterpret_cast<const DesktopMouseState*>(mouse);
-    const auto point = MakeNativePoint(position->x - signed_nibble(flags, 16) * 12,
-                                       position->y - signed_nibble(flags, 20) * 12);
-    NativePoint tile;
-    ::dk::Me_ScreenToMapTile(&tile, &point);
-    return tile;
+    const auto point = MakeNativePoint(position->x, position->y);
+    NativePoint map;
+    ::dk::Me_ScreenToMap(&map, &point);
+    return MakeNativePoint((map.x - signed_nibble(flags, 16) * 12) / kTileSize,
+                           (map.y - signed_nibble(flags, 20) * 12) / kTileSize);
 }
 
 void count_editor_unit(UNIT* unit) {
@@ -544,39 +550,46 @@ void ShowBanner(ME_EDITOR_PREFIX* editor, void*) {
 void DesktopBanner(Mouse*) { ShowBanner(&me_editor_prefix(), nullptr); }
 
 void DesktopUpdate(Mouse* mouse) {
+    if (me_layout::FitWindow()) refresh_editor();
     if ((g_editor_mode_flags & 2U) &&
         (map_editor.map_object->flags & 0x2000U) &&
         (g_editor_mode_flags & 4U)) {
-        if (editor_big_map.zoom != 1) {
+        if (me_layout::OverviewZoom() != 1) {
             Graph_BmpCopy(Backbuf_GetBackbuffer(), nullptr, nullptr, 0, 32,
                           &map_terrain_buffer, 0, 0, 448, 448);
             draw_minimap();
             static char status[64]{};
+            brush_display(mouse);
             brush_status(mouse, status, original_data::str_006000D0);
         } else {
+            ui_canvas::BeginMap();
             do {
                 Map_DisplayMapView();
             } while (!Map_ReadyToDraw());
             invoke(active_editor_brush, 0x2C);
-            draw_minimap();
             Ovl_UpdateOverlayAndMiniBuildingVisibility();
             Ovl_ProcessOverlaysOnScreen();
             Sortdisp_DisplayLists();
+            ui_canvas::BeginMapOverlay();
             if (g_editor_mode_flags & 0x10U) IGI_DisplayGridOnMap();
             if (g_editor_mode_flags & 0x20U) ShowMapAngles();
             if (g_editor_mode_flags & 8U) DrawAltitude(&me_editor_prefix(), nullptr);
             editor_method(&::dk::me_brush_region::DisplayRegions);
             editor_method(&::dk::me_brush_start::DisplayLocations);
             static char status[64]{};
-            brush_status(mouse, status, original_data::str_006000C0);
+            brush_display(mouse);
             invoke(active_editor_brush, 0x28);
             if (map_editor.show_object_owners || map_editor.show_object_ids) invoke(active_editor_brush, 0xB8);
+            ui_canvas::EndMap();
+            draw_minimap();
+            brush_status(mouse, status, original_data::str_006000C0);
         }
     }
     if (editor_desktop()->pointer_leaf == map_editor.map_object ||
         !(reinterpret_cast<const DesktopMouseState*>(mouse)->buttons & 3U)) {
         ::dk::MeBigMap_EdgeScroll(
-            static_cast<dk::MeBigMap*>(big_map()), nullptr, reinterpret_cast<const dk::MeMouse*>(mouse), 0, 0, 479, 639);
+            static_cast<dk::MeBigMap*>(big_map()), nullptr, reinterpret_cast<const dk::MeMouse*>(mouse), 0, 0,
+            me_layout::FrameHeight() - 1, me_layout::FrameWidth() - 1);
     }
 }
 

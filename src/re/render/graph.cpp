@@ -1,4 +1,5 @@
 #include "render/graph.h"
+#include "render/hd_battle.h"
 #include "render/ui_canvas.h"
 #include "core/dk_data.h"
 #include "core/dk_globals.h"
@@ -846,6 +847,9 @@ void Graph_BmpRleSpriteRender(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GR
     if (width <= 0) assert_bitmap(0x841, original_data::str_005F5878, original_data::str_005F586C);
     if (height <= 0) assert_bitmap(0x842, original_data::str_005F58A8, original_data::str_005F589C);
     if (ui_canvas::Mirrors(dest)) {
+        // A see-through sprite is drawn solid here and blended on the canvas.
+        const bool see_through = encoding == 0 && effect >= 3 && effect <= 6;
+        const int solid = see_through ? 0 : effect, opacity = see_through ? hd_battle::Cover(effect) : 255;
         // Render onto two backgrounds; pixels that agree belong to the sprite.
         static std::vector<std::uint8_t> on_black, on_white;
         const auto size = static_cast<std::size_t>(width) * height;
@@ -853,15 +857,16 @@ void Graph_BmpRleSpriteRender(TILE_BITMAP* dest, const GRAPH_CLIP_RECT* clip, GR
         on_white.assign(size, 255);
         const ui_canvas::Suspend suspend;
         TILE_BITMAP black{on_black.data(), 1, width, height}, white{on_white.data(), 1, width, height};
-        Graph_BmpRleSpriteRender(&black, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, effect);
-        Graph_BmpRleSpriteRender(&white, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, effect);
+        Graph_BmpRleSpriteRender(&black, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, solid);
+        Graph_BmpRleSpriteRender(&white, nullptr, nullptr, 0, 0, source, width, height, colors, encoding, solid);
         const auto opaque_black = static_cast<std::uint8_t>(ui_canvas::OpaqueBlack());
         for (std::size_t i = 0; i < size; ++i) {
             if (on_black[i] != on_white[i]) on_black[i] = 0;
             else if (!on_black[i]) on_black[i] = opaque_black;
         }
-        ui_canvas::Blit(clip, x, y, &black, 0, 0, width, height, true, nullptr);
-        if (encoding == 0) ui_canvas::Sprite(clip, x, y, source, width, height, colors, effect);
+        if (!see_through) ui_canvas::Blit(clip, x, y, &black, 0, 0, width, height, true, nullptr);
+        const bool sharp = encoding == 0 && ui_canvas::Sprite(clip, x, y, source, width, height, colors, solid, opacity);
+        if (see_through && !sharp) ui_canvas::Blit(clip, x, y, &black, 0, 0, width, height, true, nullptr, opacity);
     }
     const int left = clip ? std::max(clip->x, 0) : 0;
     const int top = clip ? std::max(clip->y, 0) : 0;

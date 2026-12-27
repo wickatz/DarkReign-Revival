@@ -14,15 +14,30 @@
 namespace dk::ui_canvas {
 
 // width/height: window pixels. frame_w/frame_h: logical interface frame.
-// map_scale: window pixels per battlefield pixel.
+// map_scale: window pixels per battlefield pixel. A shrink of 2 or more divides
+// it, to see more of the map than its original pixels allow.
 // full_color: also keep Colors(), and show the battlefield from hd_battle in it.
-bool Configure(int width, int height, int frame_w, int frame_h, int map_scale, bool smooth_map, bool full_color);
+struct MapScale {
+    int scale = 1, shrink = 1;
+    bool editor = false; // Use hd_battle at the original size too, and the menus' typefaces.
+    bool operator==(const MapScale&) const = default;
+};
+// The scale `zoom` steps out from `scale`, counting from 1.
+constexpr MapScale ZoomedOut(int scale, int zoom) noexcept {
+    for (int step = 1; step < zoom; ++step) {
+        if (scale > 1) scale = scale > 2 ? (scale + 1) / 2 : 1;
+        else return {1, zoom - step + 1, true};
+    }
+    return {scale, 1, true};
+}
+bool Configure(int width, int height, int frame_w, int frame_h, MapScale map_scale, bool smooth_map, bool full_color);
 // Menus keep their 640x480 layout, enlarged and centred. The margins continue
 // the background picture.
 bool ConfigureMenu(int width, int height);
 void Disable();
 bool Active() noexcept;
 bool Menu() noexcept;
+bool Editor() noexcept;
 double ScaleX() noexcept; // Window pixels per interface pixel.
 double ScaleY() noexcept;
 int Width() noexcept;
@@ -36,6 +51,7 @@ void ClearToBlack(); // Colour 0 is not black in every movie.
 
 // The battlefield frame keeps the original margins (32 rows above, 192 columns
 // to the right), so its layout is computed like the interface's.
+double MapPixel() noexcept; // Battlefield pixels per interface pixel.
 int MapFrameWidth() noexcept;
 int MapFrameHeight() noexcept;
 int MapX(int interface_x) noexcept;
@@ -68,10 +84,10 @@ void RemapTriangle(const Clip* clip, int x, int y, int width, int height, const 
 void Radar(const Clip* clip, int x, int y, const TILE_BITMAP* source, int width, int height, const std::uint8_t* table);
 // keyed: colour 0 is transparent. colors: optional 256-entry remap.
 void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int sy, int width, int height,
-          bool keyed, const std::uint8_t* colors);
+          bool keyed, const std::uint8_t* colors, int opacity = 255);
 // Puts the high-resolution version of a sprite, if there is one, over the copy just drawn with Blit.
-void Sprite(const Clip* clip, int x, int y, const std::uint8_t* source, int width, int height,
-            const std::uint8_t* colors, int effect);
+bool Sprite(const Clip* clip, int x, int y, const std::uint8_t* source, int width, int height,
+            const std::uint8_t* colors, int effect, int opacity = 255);
 // A font drawn on one sheet: `offsets` and `widths` are indexed by character.
 struct SheetFont {
     const std::uint8_t* pixels;

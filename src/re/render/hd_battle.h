@@ -45,6 +45,9 @@ struct Icon { int width{}, height{}; std::vector<std::uint32_t> pixels; };
 const Icon* FindIcon(const std::uint8_t* source, int source_width, int source_height, int width, int height,
                      const std::uint8_t* colors, int effect);
 
+// How much a see-through sprite (effects 3 to 6) covers what is below it, from 0 to 255.
+int Cover(int effect);
+
 // What a table of palette remaps does to full colours.
 struct Tint {
     float m[3][4]{};

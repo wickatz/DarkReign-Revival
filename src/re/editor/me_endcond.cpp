@@ -1,4 +1,5 @@
 #include "editor/me_endcond.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 #include "editor/me_edit.h"
 
@@ -195,7 +196,7 @@ void UpdateEndConditionDescription(DescriptionControls* state, void*, int team, 
 int EditorNewRegion(ME_EDITOR_PREFIX*, void*, Object*, int event, Mouse*) {
     auto*& active = active_editor_brush;
     auto* region = &map_editor.region_brush;
-    if (event == 0x12 && active != region && editor_big_map.zoom == 1) {
+    if (event == 0x12 && active != region && me_layout::OverviewZoom() == 1) {
         me_brush_region::SetPreviousBrush(region, nullptr, active);
         active = region;
         dispatch(region, 0, 1);

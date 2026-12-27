@@ -428,7 +428,7 @@ add_library(darkreign-editor-objects OBJECT
     src/re/editor/me_brush_object.cpp src/re/editor/me_brush_ovl.cpp src/re/editor/me_brush_path.cpp
     src/re/editor/me_brush_region.cpp src/re/editor/me_brush_start.cpp src/re/editor/me_brush_terrain.cpp
     src/re/editor/me_brush_unit.cpp src/re/editor/me_controls.cpp src/re/editor/me_desktop.cpp
-    src/re/editor/me_edit.cpp src/re/editor/me_endcond.cpp src/re/editor/me_orders.cpp src/re/editor/me_path.cpp
+    src/re/editor/me_edit.cpp src/re/editor/me_endcond.cpp src/re/editor/me_layout.cpp src/re/editor/me_orders.cpp src/re/editor/me_path.cpp
     src/re/editor/me_main.cpp src/re/editor/me_menu.cpp src/re/editor/me_menu_file.cpp src/re/editor/me_minimap.cpp
     src/re/editor/me_player.cpp src/re/editor/me_stats.cpp src/re/editor/me_terrain.cpp src/re/editor/me_toggle_button.cpp)
 target_include_directories(darkreign-editor-objects PRIVATE src/re "${darkreign_runtime_include}")

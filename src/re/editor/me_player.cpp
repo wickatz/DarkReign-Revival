@@ -1,4 +1,5 @@
 #include "editor/me_player.h"
+#include "editor/me_layout.h"
 #include <cstdlib>
 
 #include "core/dk_globals.h"
@@ -23,7 +24,7 @@ void select_start_tool(int event) {
     if (event != 0x12) return;
     auto& active_tool = active_editor_brush;
     auto* start_tool = &map_editor.start_brush;
-    if (active_tool == start_tool || editor_big_map.zoom != 1) return;
+    if (active_tool == start_tool || me_layout::OverviewZoom() != 1) return;
 
     map_editor.previous_start_brush = active_tool;
     active_tool = start_tool;

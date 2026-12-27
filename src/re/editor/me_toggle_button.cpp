@@ -254,6 +254,12 @@ void UpdateTIButtonTick(TIButton* button, void*, int event, mm_instant_ui::Mouse
     notify_change(button, mouse);
 }
 
+void ShiftTIButtonTick(TIButton* button, int dx, int dy) {
+    auto& position = tick_fields(button).label_position;
+    position.x += dx;
+    position.y += dy;
+}
+
 void InitTIButtonTick(TIButton* button, void*) {
     auto& tick = tick_fields(button);
     using Init = void (*)(Bitmap*, void*);

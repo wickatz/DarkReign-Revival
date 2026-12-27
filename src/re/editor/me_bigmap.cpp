@@ -2,13 +2,16 @@
 
 #include "core/debug.h"
 #include "core/dk_globals.h"
+#include "editor/me_layout.h"
 #include "render/graph.h"
+#include "render/ui_canvas.h"
 #include "platform/key.h"
 #include "world/map.h"
 #include "world/terrain.h"
 #include "world/tile.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -20,7 +23,7 @@ inline int& view_y() noexcept { return ::dk::view_pixel_origin.y; }
 inline int& view_tile_x() noexcept { return ::dk::view_tile_coordinates.x; }
 inline int& view_tile_y() noexcept { return ::dk::view_tile_coordinates.y; }
 inline auto& editor_flags() noexcept { return reinterpret_cast<int&>(::dk::g_editor_mode_flags); }
-int& editor_zoom() noexcept { return editor_big_map.zoom; }
+int editor_zoom() noexcept { return me_layout::OverviewZoom(); }
 auto& zoom_tile() noexcept { return map_editor.zoom_tile; }
 TILE_BITMAP& terrain_buffer() noexcept { return map_terrain_buffer; }
 
@@ -37,6 +40,11 @@ XY screen_to_map(const mm_instant::NativePoint& point) {
     if (zoom > 1) {
         return {point.x * zoom + view_tile_x() * tile_size,
                 (point.y - map_screen_top) * zoom + view_tile_y() * tile_size};
+    }
+    if (ui_canvas::Active()) {
+        // The view may be larger than the map.
+        return {std::clamp(ui_canvas::MapX(point.x) + view_x(), 0, std::max(0, map_width() * tile_size - 1)),
+                std::clamp(ui_canvas::MapY(point.y) - map_screen_top + view_y(), 0, std::max(0, map_height() * tile_size - 1))};
     }
     return {point.x + view_x(), point.y - map_screen_top + view_y()};
 }
@@ -64,6 +72,12 @@ mm_instant::NativePoint* to_screen(mm_instant::NativePoint* result,
     return result;
 }
 
+// Pointer pixels to map pixels, but never less than one.
+int map_distance(int distance) {
+    const int result = static_cast<int>(std::lround(me_layout::MapDistance(distance)));
+    return result || !distance ? result : distance < 0 ? -1 : 1;
+}
+
 int drag_speed(int delta, int previous) {
     delta += delta / 5;
     if (std::abs(delta) < 20) previous /= 2;
@@ -74,7 +88,7 @@ int drag_speed(int delta, int previous) {
 } // namespace
 
 void MeBigMap_MoveTo(MeBigMap* map, void*, int x, int y) {
-    if (map->zoom == 1) {
+    if (editor_zoom() == 1) {
         Map_ScrollTo(x, y);
         return;
     }
@@ -110,7 +124,7 @@ void MeBigMap_MoveTo(MeBigMap* map, void*, int x, int y) {
 }
 
 void MeBigMap_MoveBy(MeBigMap* map, void*, int dx, int dy) {
-    MeBigMap_MoveTo(map, nullptr, view_x() + dx * map->zoom, view_y() + dy * map->zoom);
+    MeBigMap_MoveTo(map, nullptr, view_x() + map_distance(dx), view_y() + map_distance(dy));
 }
 
 int MeBigMap_EdgeScroll(MeBigMap* map, void*, const MeMouse* mouse,
@@ -183,7 +197,7 @@ mm_instant::NativePoint* Me_MapQuarterTileToScreen(mm_instant::NativePoint* resu
 
 void MeBigMap_Draw(MeBigMap* map, void*, int all, int left, int top,
                              int right, int bottom) {
-    if (map->zoom > 1) {
+    if (editor_zoom() > 1) {
         MeBigMap_ZoomUpdate(map, nullptr, all, left, top, right, bottom);
     } else if (all) {
         Map_DirtyArea(0, 0, map_width() - 1, map_height() - 1);
@@ -207,6 +221,7 @@ int MeBigMap_UpdateObject(mm_instant_ui::Object*, int event, mm_instant_ui::Mous
 
 void MeBigMap_ZoomUpdate(MeBigMap* map, void*, int all, int left, int top,
                                    int right, int bottom) {
+    if (editor_zoom() == 1) return; // Map_DisplayMapView draws every scale.
     const int scale = tile_size / map->zoom;
     const int extent = 20 * map->zoom;
     right = all ? extent : (std::min)(right, extent);

@@ -1,4 +1,5 @@
 #include "editor/me_menu_file.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 #include "core/dk_data.h"
 #ifdef _WIN32
@@ -306,7 +307,7 @@ int AutoEdgeTerrain(Object* object, int event, Mouse* mouse) {
 
 void BlueScreen(ME_EDITOR_PREFIX*, void*) {
     dispatch(editor()->desktop, 0x74, static_cast<Layer*>(nullptr));
-    Graph_BmpRemap(Backbuf_GetBackbuffer(), nullptr, nullptr, 0, 0, 640, 480,
+    Graph_BmpRemap(Backbuf_GetBackbuffer(), nullptr, nullptr, 0, 0, me_layout::FrameWidth(), me_layout::FrameHeight(),
                   (::dk::palette_remaps + 0xB00));
 }
 

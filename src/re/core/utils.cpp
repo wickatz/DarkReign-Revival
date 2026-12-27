@@ -652,8 +652,9 @@ Word Utils_UnlinkBranch(const char* root) {
     *const_cast<char*>(std::strrchr(path, '\\')) = '\0';
     if (::_rmdir(path) != 0) {
         branch_log(original_data::str_005D483C, 0x584, original_data::str_005D4860, path);
+        return 0;
     }
-    return 0; // The native success and failure paths both return zero.
+    return 1; // The original returned zero here too, so replacing or deleting a map always reported an error.
 }
 
 Word Utils_CopyFile(const char* source, const char* destination) {

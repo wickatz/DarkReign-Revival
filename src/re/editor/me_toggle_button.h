@@ -20,6 +20,7 @@ void DrawTIButtonTick(TIButton*, void*, const NativeRect*);
 void UpdateTIButtonTick(TIButton*, void*, int event, mm_instant_ui::Mouse*);
 void InitTIButtonTick(TIButton*, void*);
 const char* StatTIButtonTick(TIButton*, void*);
+void ShiftTIButtonTick(TIButton*, int dx, int dy); // Its mark and label have a place of their own.
 void LoadTIButtonTickLanguage(TIButton*, void*);
 TIButton* DeleteTIButtonTick(TIButton*, void*, unsigned flags);
 

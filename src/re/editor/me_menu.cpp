@@ -203,7 +203,7 @@ void InitializeMainMenu(ME_EDITOR_PREFIX* editor, void*) {
     for (const auto& descriptor : buttons) {
         const LayerRect source[]{
             {x, 0, width, height}, {x, height, width, height},
-            {x + 2 * width, height, width, height}, {x + 2 * width, 0, width, height},
+            {x, 2 * height, width, height}, {x, 2 * height, width, height}, // The lit icons.
         };
         const auto* art = original_data::editor_menu_button_art[&descriptor - buttons].data();
         auto* button = make_menu_button(editor, descriptor.name, descriptor.title, art,

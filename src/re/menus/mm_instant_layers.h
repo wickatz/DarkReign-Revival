@@ -139,6 +139,8 @@ struct Popup {
     void (*previous_keys)(DesktopKey*);
 };
 inline constexpr std::size_t popup_size = sizeof(Popup);
+// Popups are centred here.
+inline int popup_centre_x = 320, popup_centre_y = 220;
 Layer* ConstructPopup(Layer*, void*, const char* name, LayerEvent,
                                 const NativePoint* size, const Bitmap*);
 void AddPopupButton(Layer*, void*, Layer* button, int slot);

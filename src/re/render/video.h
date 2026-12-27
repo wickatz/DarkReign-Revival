@@ -51,6 +51,9 @@ void Video_SetDynamicGameplayMode(bool enabled);
 // Draw 640x480 menus at the window's resolution. Only for screens that draw
 // through render/graph.
 void Video_SetMenuMode(bool enabled);
+// The map editor keeps its 640x480 panels at the size of the window's shorter side;
+// the map gets the rest. zoom: 1 (closest) and up, or 0 outside the editor.
+void Video_SetEditorZoom(int zoom);
 bool Video_FitMenuToWindow(); // Call between frames. True when everything must be drawn again.
 void Video_SetLiveResizeCallback(VideoLiveResizeCallback callback);
 bool Video_DynamicGameplayMode() noexcept;

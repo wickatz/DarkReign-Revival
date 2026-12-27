@@ -1,5 +1,6 @@
 #include "editor/me_brush_start.h"
 
+#include "editor/me_layout.h"
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "render/graph.h"
@@ -41,8 +42,8 @@ int constrain(int value, int extent) {
 } // namespace
 
 void DisplayLocations(ME_EDITOR_PREFIX*, void*) {
-    auto* clipping = map_editor.map_object;
-    const auto* rect = clipping ? &clipping->rect : nullptr;
+    const auto view = me_layout::MapView();
+    const auto* rect = map_editor.map_object ? &view : nullptr;
     GRAPH_CLIP_RECT clip;
     if (rect) {
         const auto& bounds = rect->coordinates;

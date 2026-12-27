@@ -1,4 +1,5 @@
 #include "editor/me_main.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 #include "editor/me.h"
 
@@ -36,12 +37,15 @@ void Me_Main() {
     editor.asset_root = ::dk::tactics_save_state.interface_directory;
     me_object_allocations() = 0;
     ::dk::me::InitializeSystem(&editor, nullptr);
+    me_layout::Enter();
     ::dk::me::ConstructDesktop(&editor, nullptr);
+    me_layout::Arrange();
     desktop_method<DesktopMethod>(editor.desktop, 0x28)(editor.desktop, nullptr);
     desktop_method<DesktopRun>(editor.desktop, 0x38)(editor.desktop, nullptr);
     desktop_method<DesktopMethod>(editor.desktop, 0x2C)(editor.desktop, nullptr);
     desktop_method<DesktopMethod>(editor.desktop, 0x24)(editor.desktop, nullptr);
     ::dk::me::Shutdown(&editor, nullptr);
+    me_layout::Leave();
 
     me_log_source() = original_data::str_005FD698;
     me_log_line() = 0x323;

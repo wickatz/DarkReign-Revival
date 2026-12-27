@@ -1,4 +1,5 @@
 #include "editor/me_brush_region.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 
 #include "render/backbuf.h"
@@ -270,8 +271,8 @@ void ReleaseBrush(ME_BRUSH* brush, void*) {
 int PaintingCursor(ME_BRUSH*, void*) { return 0x22; }
 
 void DisplayRegions(ME_EDITOR_PREFIX*, void*) {
-    auto* viewport = map_editor.map_object;
-    const auto* rect = viewport ? &viewport->rect : nullptr;
+    const auto view = me_layout::MapView();
+    const auto* rect = map_editor.map_object ? &view : nullptr;
     GRAPH_CLIP_RECT clip;
     if (rect) {
         const auto& bounds = rect->coordinates;

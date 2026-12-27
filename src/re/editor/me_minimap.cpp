@@ -6,6 +6,8 @@
 #include "render/graph.h"
 #include "sim/iterate.h"
 #include "menus/mm_instant_desktop.h"
+#include "editor/me_layout.h"
+#include "world/map.h"
 #include "world/terrain.h"
 
 #include <algorithm>
@@ -29,7 +31,6 @@ namespace {
 
 inline int& view_x() noexcept { return ::dk::view_pixel_origin.x; }
 inline int& view_y() noexcept { return ::dk::view_pixel_origin.y; }
-int& editor_zoom() noexcept { return editor_big_map.zoom; }
 inline auto& frame_colors() noexcept { return ::dk::interface_frame_palette; }
 
 constexpr int tile_size = 24;
@@ -127,9 +128,18 @@ void MeMiniMap_Destroy(MeMiniMap* map, void*) {
     map->flags &= ~created;
 }
 
+void MeMiniMap_Shift(MeMiniMap* map, int dx, int dy) {
+    map->viewport.coordinates.x += dx;
+    map->viewport.coordinates.y += dy;
+}
+
 void MeMiniMap_Draw(MeMiniMap* map, void*) {
     if (!(map->flags & created)) return;
-    const int size = 19 * editor_zoom();
+    // The view in tiles; this counts the one that is partly visible.
+    const auto tiles = [](int pixels) { return (pixels + tile_size - 1) / tile_size; };
+    const int overview = me_layout::OverviewZoom();
+    const int size_x = overview > 1 ? 19 * overview : std::min(tiles(Map_ViewPixelXSize()), map_width());
+    const int size_y = overview > 1 ? 19 * overview : std::min(tiles(Map_ViewPixelYSize()), map_height());
     const int tile_x = view_x() / tile_size;
     const int tile_y = view_y() / tile_size;
     if (map->flags & refresh_composite) {
@@ -142,13 +152,13 @@ void MeMiniMap_Draw(MeMiniMap* map, void*) {
     map->view.y = tile_y;
     const auto& rect = map->viewport.coordinates;
     if (map->flags & panning) {
-        if (tile_x - map->pan.x + size > rect.width) map->view.x = map->pan.x - size;
-        if (tile_y - map->pan.y + size > rect.height) map->view.y = map->pan.y + size;
+        if (tile_x - map->pan.x + size_x > rect.width) map->view.x = map->pan.x - size_x;
+        if (tile_y - map->pan.y + size_y > rect.height) map->view.y = map->pan.y + size_y;
         map->view.x = (std::max)(map->view.x, map->pan.x);
         map->view.y = (std::max)(map->view.y, map->pan.y);
     } else {
-        if (tile_x - map->pan.x + size > rect.width) map->pan.x = tile_x + size - rect.width;
-        if (tile_y - map->pan.y + size > rect.height) map->pan.y = tile_y + size - rect.height;
+        if (tile_x - map->pan.x + size_x > rect.width) map->pan.x = tile_x + size_x - rect.width;
+        if (tile_y - map->pan.y + size_y > rect.height) map->pan.y = tile_y + size_y - rect.height;
         map->pan.x = (std::min)(map->pan.x, tile_x);
         map->pan.y = (std::min)(map->pan.y, tile_y);
     }
@@ -157,9 +167,9 @@ void MeMiniMap_Draw(MeMiniMap* map, void*) {
                   &map->composite, 0, 0, map_width(), map_height());
     const int x = rect.x + map->view.x - map->pan.x;
     const int y = rect.y + map->view.y - map->pan.y;
-    Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, x + 1, y + 1, size, size,
+    Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, x + 1, y + 1, size_x, size_y,
                        frame_colors()[4]);
-    Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, x, y, size, size,
+    Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, x, y, size_x, size_y,
                        frame_colors()[9]);
 }
 
@@ -229,8 +239,9 @@ void MeMiniMap_Update(MeMiniMap* map, void*, mm_instant_ui::Object**, int event,
 
 void MeMiniMap_LeftDown(MeMiniMap* map, void*, const MeMouse* mouse) {
     const auto& rect = map->viewport.coordinates;
-    const int x = map->pan.x + (std::clamp)(mouse->position.x - rect.x - 9, 0, rect.width);
-    const int y = map->pan.y + (std::clamp)(mouse->position.y - rect.y - 9, 0, rect.height);
+    const auto middle = [](int pixels) { return pixels / tile_size / 2; };
+    const int x = map->pan.x + (std::clamp)(mouse->position.x - rect.x - middle(Map_ViewPixelXSize()), 0, rect.width);
+    const int y = map->pan.y + (std::clamp)(mouse->position.y - rect.y - middle(Map_ViewPixelYSize()), 0, rect.height);
     MeBigMap_MoveTo(map->bigmap, nullptr, x * tile_size, y * tile_size);
 }
 

@@ -1,4 +1,5 @@
 #include "editor/me_brush.h"
+#include "editor/me_layout.h"
 #include "core/method_table.h"
 
 #include "render/backbuf.h"
@@ -262,7 +263,7 @@ void DrawDragOutline(const ME_BRUSH& brush, int color) {
 }
 
 void Display(ME_BRUSH* brush, void*, const MeMouse*) {
-    if (big_map()->zoom == 1 && brush->state >= 2 && brush->state <= 4) DrawDragOutline(*brush, 15);
+    if (me_layout::OverviewZoom() == 1 && brush->state >= 2 && brush->state <= 4) DrawDragOutline(*brush, 15);
 }
 
 NativePoint* CopyPoint(NativePoint* result, void*, const NativePoint* source) {

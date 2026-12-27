@@ -1,4 +1,5 @@
 #include "editor/me_terrain.h"
+#include "editor/me_layout.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -311,8 +312,9 @@ void ZoomText(String* result) {
 int SetZoom(MeBigMap* map, void*, int zoom) {
     if (zoom < 1 || zoom > 4) Debug_Assert(0x5B, original_data::str_005FD7AC, original_data::str_005FD790);
     map->zoom = zoom;
+    me_layout::SetZoom(zoom);
     MeBigMap_MoveTo(map, nullptr, ::dk::view_pixel_origin.x, ::dk::view_pixel_origin.y);
-    if (map->zoom == 1) Map_DirtyArea(0, 0, map_width() - 1, map_height() - 1);
+    if (me_layout::OverviewZoom() == 1) Map_DirtyArea(0, 0, map_width() - 1, map_height() - 1);
     else MeBigMap_ZoomUpdate(map, nullptr, 1, 0, 0, 0, 0);
     return 1;
 }
