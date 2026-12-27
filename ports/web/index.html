@@ -27,13 +27,29 @@ $('pick').onchange=async e=>{
  for(const f of all){if(!f.webkitRelativePath.startsWith(root))continue;const p=f.webkitRelativePath.slice(root.length),l=p.toLowerCase();
   if(l==='dkreign.exe')files.push(['dkreign.exe',f]);else if(l==='tactics.cfg')files.push(['TACTICS.CFG',f]);else if(l.startsWith('dark/')||l.startsWith('music/'))files.push([p.replace(/^[^/]+/,d=>d.toLowerCase()),f])}
  $('pick').disabled=true;const s=document.createElement('script');s.src='dkreign-re.js';document.body.append(s)};
+// Maps made in the editor are saved among the game's own files, which are loaded afresh each time.
+// Keep a copy of every map file that differs from those in the browser's storage.
+const maps='/maps',scenarios='/gamedata/dark/scenario';
+function walk(dir,visit,at=''){for(const name of FS.readdir(dir+at)){if(name==='.'||name==='..')continue;const path=at+'/'+name,stat=FS.stat(dir+path);
+ if(FS.isDir(stat.mode)){walk(dir,visit,path)}else visit(path,+stat.mtime)}}
+function put(from,to){FS.mkdirTree(to.slice(0,to.lastIndexOf('/')));FS.writeFile(to,FS.readFile(from))}
+function keepMaps(){
+ if(!FS.analyzePath(scenarios).exists)return;
+ const original=new Map(),kept=new Map();let saving=false;
+ walk(scenarios,(path,time)=>original.set(path,time));
+ walk(maps,path=>{put(maps+path,scenarios+path);kept.set(path,+FS.stat(scenarios+path).mtime)});
+ setInterval(()=>{if(saving)return;let changed=false;const seen=new Set();
+  walk(scenarios,(path,time)=>{seen.add(path);if(original.get(path)!==time&&kept.get(path)!==time){put(scenarios+path,maps+path);kept.set(path,time);changed=true}});
+  for(const path of kept.keys())if(!seen.has(path)){FS.unlink(maps+path);kept.delete(path);changed=true}
+  if(changed){saving=true;FS.syncfs(false,e=>{saving=false;if(e)console.warn('Could not keep the maps: '+e)})}},2000)}
 var Module={canvas,arguments:[],print:t=>console.log(t),printErr:t=>console.warn(t),onAbort:e=>stopped('The game stopped: '+e),onExit:()=>stopped('The game has closed. Reload the page to play again.'),
  preRun:[()=>{addRunDependency('game');(async()=>{
   for(const d of ['/conf','/save']){FS.mkdir(d);FS.mount(IDBFS,{autoPersist:true},d)}
+  FS.mkdir(maps);FS.mount(IDBFS,{},maps);
   await new Promise((ok,no)=>FS.syncfs(true,e=>e?no(e):ok()));
   const made=new Set();let n=0;
   for(const [p,f] of files){const path='/gamedata/'+p,dir=path.slice(0,path.lastIndexOf('/'));if(!made.has(dir)){FS.mkdirTree(dir);made.add(dir)}
    FS.writeFile(path,new Uint8Array(await f.arrayBuffer()),{canOwn:true});if(!(++n%25))say(`Loading your game files: ${n} of ${files.length}`)}
-  files=[];$('start').style.display='none';$('stage').style.display='block';canvas.focus();removeRunDependency('game')
+  keepMaps();files=[];$('start').style.display='none';$('stage').style.display='block';canvas.focus();removeRunDependency('game')
  })().catch(e=>stopped('Could not load the game files: '+e))}]};
 </script></html>
