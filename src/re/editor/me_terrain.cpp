@@ -1,4 +1,5 @@
 #include "editor/me_terrain.h"
+#include "core/method_table.h"
 #include "editor/me_layout.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -88,7 +89,7 @@ constexpr std::uint32_t terrain_ready = 2;
 template<class Return = void, class... Args>
 Return invoke(void* object, std::size_t slot, Args... args) {
     const auto* table = *static_cast<const std::uintptr_t* const*>(object);
-    return reinterpret_cast<Return (*)(void*, void*, Args...)>(table[slot / 4])(object, nullptr, args...);
+    return method_table::Get<Return (*)(void*, void*, Args...)>(table[slot / 4])(object, nullptr, args...);
 }
 
 auto& terrain_names(ME_EDITOR_PREFIX*) {
@@ -665,7 +666,7 @@ int ReadTerrainNames(ME_EDITOR_PREFIX* editor, void*, char* directory) {
     const auto lower = &::_strlwr;
     const auto upper = static_cast<int(*)(int)>(static_cast<int(*)(int)>(&std::toupper));
     auto& list = terrain_names(editor);
-    static const std::uintptr_t node_table[]{reinterpret_cast<std::uintptr_t>(&DeleteTerrainName)};
+    static const std::uintptr_t node_table[]{method_table::Address(&DeleteTerrainName)};
     char config[0x104], terrain[0x104], path[0x104], names[0x1000];
     for (const auto& source : sources) {
         Utils_MakeFN(config, directory, "", "", source.config, "");
@@ -1109,7 +1110,7 @@ void SetButtonBitmaps(Object* button, void*, const Bitmap* normal, const Bitmap*
 }
 
 void DestroyListNode(void* node, void*) {
-    static const std::uintptr_t table[]{reinterpret_cast<std::uintptr_t>(&DeleteListNode)};
+    static const std::uintptr_t table[]{method_table::Address(&DeleteListNode)};
     *static_cast<const std::uintptr_t**>(node) = table;
 }
 
@@ -1124,7 +1125,7 @@ const char* ObjectStat(Object*, void*) {
 }
 
 void DestroyTreeNode(void* node, void*) {
-    static const std::uintptr_t table[]{reinterpret_cast<std::uintptr_t>(&DeleteTreeNode)};
+    static const std::uintptr_t table[]{method_table::Address(&DeleteTreeNode)};
     *static_cast<const std::uintptr_t**>(node) = table;
 }
 

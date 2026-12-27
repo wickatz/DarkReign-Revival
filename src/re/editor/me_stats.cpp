@@ -128,13 +128,13 @@ void append_outstanding(Layer* list, String& line, const char* key, const char* 
     auto* storage = static_cast<ScrollText*>(AllocateObject(scroll_text_size));
     auto* row = storage ? ConstructScrollText(storage, nullptr, outstanding_font(), &line) : nullptr;
     const auto* vtable = list->vtable;
-    reinterpret_cast<void (*)(Layer*, void*, ScrollItem*)>(vtable[0x50 / 4])(
+    method_table::Get<void (*)(Layer*, void*, ScrollItem*)>(vtable[0x50 / 4])(
         list, nullptr, reinterpret_cast<ScrollItem*>(row));
 }
 
 void list_action(Layer* list, unsigned offset) {
     const auto* vtable = list->vtable;
-    reinterpret_cast<void (*)(Layer*, void*)>(vtable[offset / 4])(list, nullptr);
+    method_table::Get<void (*)(Layer*, void*)>(vtable[offset / 4])(list, nullptr);
 }
 
 } // namespace

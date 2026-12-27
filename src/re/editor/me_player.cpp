@@ -1,4 +1,5 @@
 #include "editor/me_player.h"
+#include "core/method_table.h"
 #include "editor/me_layout.h"
 #include <cstdlib>
 
@@ -29,9 +30,9 @@ void select_start_tool(int event) {
     map_editor.previous_start_brush = active_tool;
     active_tool = start_tool;
     const auto* vtable = start_tool->table;
-    reinterpret_cast<void (*)(void*, void*, int)>(vtable[0])(start_tool, nullptr, 1);
+    method_table::Get<void (*)(void*, void*, int)>(vtable[0])(start_tool, nullptr, 1);
     vtable = active_tool->table;
-    reinterpret_cast<void (*)(void*, void*)>(vtable[0x44 / 4])(active_tool, nullptr);
+    method_table::Get<void (*)(void*, void*)>(vtable[0x44 / 4])(active_tool, nullptr);
 }
 
 } // namespace

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/dk_structs.h"
+#include "core/method_table.h"
 #include "menus/mm_instant_button.h"
 
 namespace dk::me_path {
@@ -29,7 +30,7 @@ using mm_instant_ui::Object;
 template<class Result = void, class... Args>
 Result dispatch(void* self, unsigned slot, Args... args) {
     const auto* table = *static_cast<const std::uintptr_t* const*>(self);
-    return reinterpret_cast<Result (*)(void*, void*, Args...)>(table[slot / 4])(
+    return method_table::Get<Result (*)(void*, void*, Args...)>(table[slot / 4])(
         self, nullptr, args...);
 }
 

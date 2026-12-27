@@ -335,7 +335,7 @@ void Pick(ME_BRUSH* brush, void*, const MeMouse* mouse) {
     method_table::Get<SelectIndex>(scrollbox_table[0x44 / 4])(scrollbox, nullptr, variation * 16 + texture);
     auto* desktop = me_editor_prefix().desktop;
     const auto* table = *static_cast<const std::uintptr_t**>(desktop);
-    reinterpret_cast<void (*)(void*, void*, int)>(table[0x78 / 4])(desktop, nullptr, 0);
+    method_table::Get<void (*)(void*, void*, int)>(table[0x78 / 4])(desktop, nullptr, 0);
 }
 
 void Draw(ME_BRUSH* brush, void*, const MeMouse* mouse) {

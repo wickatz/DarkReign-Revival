@@ -1,4 +1,5 @@
 #include "editor/me_brush_path.h"
+#include "core/method_table.h"
 
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
@@ -35,7 +36,7 @@ ObjectList& selection() {
 template<class Result = void, class... Args>
 Result dispatch(void* self, unsigned slot, Args... args) {
     const auto* table = *static_cast<const std::uintptr_t**>(self);
-    return reinterpret_cast<Result (*)(void*, void*, Args...)>(table[slot / 4])(
+    return method_table::Get<Result (*)(void*, void*, Args...)>(table[slot / 4])(
         self, nullptr, args...);
 }
 

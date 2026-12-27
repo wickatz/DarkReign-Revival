@@ -74,7 +74,7 @@ int move_pan(int start, int delta, int limit) {
 void desktop_mouse_slot(unsigned slot) {
     auto* desktop = static_cast<mm_instant::Desktop*>(me_editor_prefix().desktop);
     const auto* vtable = desktop->table;
-    reinterpret_cast<void (*)(void*, void*)>(vtable[slot])(desktop, nullptr);
+    method_table::Get<void (*)(void*, void*)>(vtable[slot])(desktop, nullptr);
 }
 
 } // namespace

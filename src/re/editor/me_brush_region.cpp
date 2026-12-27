@@ -74,7 +74,7 @@ int clip_min_first(int value, int low, int high) {
 
 template<class Return = void, class... Args>
 Return invoke(void* object, unsigned slot, Args... args) {
-    return reinterpret_cast<Return (*)(void*, void*, Args...)>(
+    return method_table::Get<Return (*)(void*, void*, Args...)>(
         (*static_cast<const std::uintptr_t* const*>(object))[slot / 4])(object, nullptr, args...);
 }
 

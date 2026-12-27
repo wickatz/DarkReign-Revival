@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/dk_structs.h"
+#include "core/method_table.h"
 #include "editor/me_bigmap.h"
 
 #include <array>
@@ -14,7 +15,7 @@ void ConstructBase(ME_BRUSH&, const BrushTable&);
 
 template<class Return = void, class... Args>
 Return dispatch(ME_BRUSH* brush, unsigned slot, Args... args) {
-    return reinterpret_cast<Return (*)(ME_BRUSH*, void*, Args...)>(brush->table[slot / 4])(
+    return method_table::Get<Return (*)(ME_BRUSH*, void*, Args...)>(brush->table[slot / 4])(
         brush, nullptr, args...);
 }
 

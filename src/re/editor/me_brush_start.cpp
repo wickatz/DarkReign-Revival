@@ -1,4 +1,5 @@
 #include "editor/me_brush_start.h"
+#include "core/method_table.h"
 
 #include "editor/me_layout.h"
 #include "render/backbuf.h"
@@ -119,7 +120,7 @@ StartNode* DeleteNode(StartNode* node, void*, unsigned flags) {
 
 int EqualNode(StartNode* node, void*, void* other) {
     const auto* table = *static_cast<const std::uintptr_t* const*>(other);
-    return node->position == reinterpret_cast<void* (*)(void*, void*)>(table[2])(other, nullptr);
+    return node->position == method_table::Get<void* (*)(void*, void*)>(table[2])(other, nullptr);
 }
 
 void* NodeData(StartNode* node, void*) { return node->position; }

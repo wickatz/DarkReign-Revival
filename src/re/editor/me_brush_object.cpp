@@ -129,7 +129,7 @@ ObjectNode* find_selected(ObjectNode* candidate) {
 void refresh_desktop() {
     auto* desktop = me_editor_prefix().desktop;
     const auto* table = static_cast<const mm_instant::Desktop*>(desktop)->table;
-    reinterpret_cast<void (*)(void*, void*, const NativeRect*)>(table[0x78 / 4])(desktop, nullptr, nullptr);
+    method_table::Get<void (*)(void*, void*, const NativeRect*)>(table[0x78 / 4])(desktop, nullptr, nullptr);
 }
 
 void refresh_outstanding() {
@@ -376,7 +376,7 @@ void ObjectBrushDisplay(ME_OBJECT_BRUSH* brush, void*, const Mouse* mouse) {
     for (; row && index; --index) row = row->next;
     if (row) {
         const auto clip = brush_clip(*brush);
-        reinterpret_cast<void (*)(ScrollItem*, void*, const Mouse*, const NativeRect*)>(
+        method_table::Get<void (*)(ScrollItem*, void*, const Mouse*, const NativeRect*)>(
             row->vtable[0x24 / 4])(row, nullptr, mouse, &clip);
     }
     if (brush->size <= 1 || !(list->state & 4)) return;
@@ -405,7 +405,7 @@ void ObjectBrushPaint(ME_OBJECT_BRUSH* brush, void*, const Mouse* mouse) {
     auto* list = static_cast<Layer*>(brush->base.field_04);
     auto* row = ScrollBoxRandomSelected(list, nullptr);
     if (!row) return;
-    const auto paint = reinterpret_cast<void (*)(ScrollItem*, void*, const Mouse*)>(row->vtable[0x20 / 4]);
+    const auto paint = method_table::Get<void (*)(ScrollItem*, void*, const Mouse*)>(row->vtable[0x20 / 4]);
     if (brush->size <= 1 || !(reinterpret_cast<ScrollBox*>(list)->state & 4)) {
         paint(row, nullptr, mouse);
         return;

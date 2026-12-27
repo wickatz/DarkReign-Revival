@@ -120,8 +120,8 @@ Layer* add_scroll_slider(Layer* list) {
     static const auto table = [slider] {
         std::array<std::uintptr_t, 18> entries;
         std::copy_n(slider->vtable - 2, entries.size(), entries.begin());
-        entries[2] = reinterpret_cast<std::uintptr_t>(&DeleteTISlider);
-        entries[10] = reinterpret_cast<std::uintptr_t>(&DrawTISlider);
+        entries[2] = method_table::Address(&DeleteTISlider);
+        entries[10] = method_table::Address(&DrawTISlider);
         return entries;
     }();
     slider->vtable = table.data() + 2;

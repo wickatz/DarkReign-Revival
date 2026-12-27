@@ -1,4 +1,5 @@
 #include "editor/me_bigmap.h"
+#include "core/method_table.h"
 
 #include "core/debug.h"
 #include "core/dk_globals.h"
@@ -214,8 +215,8 @@ int MeBigMap_UpdateObject(mm_instant_ui::Object*, int event, mm_instant_ui::Mous
     auto* tool = active_editor_brush;
     const auto* vtable = tool->table;
     const auto entry = vtable[slots[event - 1] / 4];
-    if (event == 1) reinterpret_cast<void (*)(void*, void*)>(entry)(tool, nullptr);
-    else reinterpret_cast<void (*)(void*, void*, mm_instant_ui::Mouse*)>(entry)(tool, nullptr, mouse);
+    if (event == 1) method_table::Get<void (*)(void*, void*)>(entry)(tool, nullptr);
+    else method_table::Get<void (*)(void*, void*, mm_instant_ui::Mouse*)>(entry)(tool, nullptr, mouse);
     return 0;
 }
 

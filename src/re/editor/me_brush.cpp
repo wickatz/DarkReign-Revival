@@ -32,7 +32,7 @@ MeBigMap* big_map() {
 void desktop_capture(unsigned slot) {
     auto* desktop = me_editor_prefix().desktop;
     const auto* table = *static_cast<const std::uintptr_t**>(desktop);
-    reinterpret_cast<void (*)(void*, void*)>(table[slot / 4])(desktop, nullptr);
+    method_table::Get<void (*)(void*, void*)>(table[slot / 4])(desktop, nullptr);
 }
 
 NativePoint screen_to_map(const MeMouse* mouse) {
