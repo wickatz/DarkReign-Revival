@@ -57,6 +57,7 @@
 #include "sim/unitmisc.h"
 #include "render/video.h"
 #include "render/ui_canvas.h"
+#include "render/view3d.h"
 #include "render/vortex.h"
 
 #include <algorithm>
@@ -432,13 +433,11 @@ void IGI_DisplaySubTitle(int y, const char* title) {
     Font_XPrint(x + 5, y, title, 0, 1, (::dk::palette_remaps + 0x200), nullptr, nullptr);
 }
 
-int IGI_ScreenToMapX(int y) {
-    return screen_to_y(y);
-}
-
 // 0x00428AA0
-int IGI_ScreenToMapHorizontal(int x) {
-    return screen_to_x(x);
+PATH_POINT IGI_ScreenToMap(int x, int y) {
+    if (!ui_canvas::Scene()) return {static_cast<std::uint16_t>(screen_to_x(x)), static_cast<std::uint16_t>(screen_to_y(y))};
+    const auto place = ui_canvas::MapPoint(x, y);
+    return {std::clamp(place.x, 0, std::max(0, map_width() * 24 - 1)), std::clamp(place.y, 0, std::max(0, map_height() * 24 - 1))};
 }
 
 // 0x00428770
@@ -459,8 +458,9 @@ int IGI_MapToScreenY(int y) {
 }
 
 void IGI_ScrToMapTile(int x, int y, std::uint16_t* tile_x, std::uint16_t* tile_y) {
-    *tile_x = static_cast<std::uint16_t>(screen_to_x(x)) / 24;
-    *tile_y = static_cast<std::uint16_t>(screen_to_y(y)) / 24;
+    const auto place = IGI_ScreenToMap(x, y);
+    *tile_x = static_cast<std::uint16_t>(place.x / 24);
+    *tile_y = static_cast<std::uint16_t>(place.y / 24);
 }
 
 UNIT* IGI_GetUnitAtMapXY(int x, int y) {
@@ -486,6 +486,32 @@ BUILDING* IGI_GetBuildingAtMapXY(int x, int y) {
     auto* building = Build_IsBuildingAtXY(x, y);
     if (building && (building->type->flags & 0x100U) && bridges_hidden() && !bridge_override()) return nullptr;
     return building;
+}
+
+namespace {
+
+template<class Find>
+auto find_at_screen(int x, int y, Find find) -> decltype(find(0, 0)) {
+    if (!ui_canvas::Scene()) {
+        const auto place = IGI_ScreenToMap(x, y);
+        return find(place.x, place.y);
+    }
+    PATH_POINT place{};
+    for (int i = 0; ui_canvas::PickSprite(x, y, i, place); ++i) {
+        if (place.x < 0 || place.y < 0 || place.x >= map_width() * 24 || place.y >= map_height() * 24) continue;
+        if (auto* found = find(place.x, place.y)) return found;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+UNIT* IGI_GetUnitAtScreenXY(int x, int y) { return find_at_screen(x, y, IGI_GetUnitAtMapXY); }
+BUILDING* IGI_GetBuildingAtScreenXY(int x, int y) { return find_at_screen(x, y, IGI_GetBuildingAtMapXY); }
+
+bool IGI_InView(int x, int y) {
+    if (ui_canvas::Scene()) return view3d::Sees(x, y);
+    return x >= view_x() && x < view_x() + Map_ViewPixelXSize() && y >= view_y() && y < view_y() + Map_ViewPixelYSize();
 }
 
 int IGI_UnitOnScreen(const UNIT* unit) {
@@ -1258,6 +1284,7 @@ void IGI_DoUnitBorder(UNIT* unit, std::uint8_t hovered) {
     const int height = Sprite_YSize(Sortdisp_GetSprite(unit->primary_part->element));
     const auto* element = unit->primary_part->element;
     int hotspot_x{}, hotspot_y{};
+    const ui_canvas::Anchor anchor(Sortdisp_Foot(element));
     const int rotation = Sortdisp_GetOrientation(element);
     const int frame = Sortdisp_GetFrame(element);
     const auto* sprite = Sortdisp_GetSprite(element);
@@ -1403,6 +1430,7 @@ void IGI_DoBuildingBorder(BUILDING* building, std::uint8_t hovered) {
     auto& bar_half_width = ::dk::building_highlight.bar_half_width;
     auto& counter = ::dk::building_highlight.counter;
     int right{}, bottom{};
+    const ui_canvas::Anchor anchor(Sortdisp_Foot(building->overlays[0]->element));
     Sortdisp_GetExtent(building->overlays[0]->element, &world_x, &world_y, &right, &bottom);
     center_x = add(sub(building->overlays[0]->x_extent / 2, view_x()), world_x);
     top_y = add(sub(world_y, view_y()), 32);
@@ -1607,6 +1635,19 @@ void IGI_DisplayMiniMap() {
         if (const auto* trail = ::dk::igi_trail_panel.selected_trail) IGI_DisplayTrailOnMiniMap(trail, 1);
         const auto* draft = &g_editing_trail;
         if (Trail_PeekFirst(draft, nullptr, nullptr, nullptr, nullptr)) IGI_DisplayTrailOnMiniMap(draft, 2);
+    }
+    if (ui_canvas::Scene()) {
+        view3d::Point corners[4];
+        view3d::Outline(corners);
+        const auto place = [&](const view3d::Point& corner) {
+            return PATH_POINT{minimap_screen_x() - origin_x + static_cast<int>(std::lround(corner.x / 24)),
+                              minimap_left() - origin_y + static_cast<int>(std::lround(corner.y / 24))};
+        };
+        for (int i = 0; i < 4; ++i) {
+            const auto from = place(corners[i]), to = place(corners[(i + 1) % 4]);
+            line(from.x, from.y, to.x, to.y, 15, clip);
+        }
+        return;
     }
     const int y = add(sub(minimap_left(), origin_y), tile_view_y());
     const int x = add(sub(minimap_screen_x(), origin_x), tile_view_x());
@@ -2069,6 +2110,7 @@ void IGI_DisplayBuildingPreview() {
         const int width = Sprite_XSize(sprite);
         const auto* pixmap = Sprite_Pixmap(sprite, 1, 0);
         const auto* clip = message_clip();
+        const ui_canvas::Anchor anchor({x + width / 2, y + height * 13 / 20});
         Graph_BmpRleSpriteRender(Backbuf_GetBackbuffer(), clip, nullptr, x, y, pixmap, width, height, palette, encoding, 0);
     }
     for (int row = 0; row < signed_nibble(type.placement, 20); ++row) {
@@ -2159,7 +2201,8 @@ void IGI_SetShowBuildingExitPoint(bool show) {
 void IGI_DisplayMainViewDetail() {
     Fog_Display(local_team());
     ui_canvas::BeginMapOverlay();
-    if (::dk::igi_shared.current_operation == 1 && ::dk::igi_input.dragging) {
+    const bool selecting = ::dk::igi_shared.current_operation == 1 && ::dk::igi_input.dragging;
+    if (selecting && !ui_canvas::Scene()) {
         const int anchor_x = sub(::dk::igi_selection_anchor_x, view_x());
         const int anchor_y = add(sub(::dk::igi_selection_anchor_y, view_y()), 32);
         const int cursor_x = ui_canvas::MapX(mouse_x()), cursor_y = ui_canvas::MapY(mouse_y());
@@ -2191,9 +2234,7 @@ void IGI_DisplayMainViewDetail() {
     if (hover_zone() == 37 && Mouse_Shown()) {
         if (bridge_override() == 9) IGI_DisplayBuildingPreview();
         hover_waypoint = mfd_mode() == 3 ? find_waypoint(draft) : nullptr;
-        const int y = static_cast<std::uint16_t>(screen_to_y(mouse_y()));
-        const int x = static_cast<std::uint16_t>(screen_to_x(mouse_x()));
-        hover_unit = IGI_GetUnitAtMapXY(x, y);
+        hover_unit = IGI_GetUnitAtScreenXY(mouse_x(), mouse_y());
         hover_building = nullptr;
         if (hover_waypoint || bridge_override() == 9) {
             hover_unit = nullptr;
@@ -2201,9 +2242,7 @@ void IGI_DisplayMainViewDetail() {
             IGI_DoUnitBorder(hover_unit, 1);
         } else {
             hover_unit = nullptr;
-            const int building_y = static_cast<std::uint16_t>(screen_to_y(mouse_y()));
-            const int building_x = static_cast<std::uint16_t>(screen_to_x(mouse_x()));
-            hover_building = IGI_GetBuildingAtMapXY(building_x, building_y);
+            hover_building = IGI_GetBuildingAtScreenXY(mouse_x(), mouse_y());
             if (hover_building) IGI_DoBuildingBorder(hover_building, 1);
         }
     }
@@ -2252,6 +2291,13 @@ void IGI_DisplayMainViewDetail() {
         }
     }
     ui_canvas::EndMap();
+    if (selecting && ui_canvas::Scene()) { // Upright on the screen, from a place that stays with the ground.
+        const auto area = ComputeGameplayLayout(Video_OffScreenXSize(), Video_OffScreenYSize());
+        const GRAPH_CLIP_RECT clip{0, 32, area.view_w, area.frame_h - 32};
+        const auto start = ui_canvas::ScreenPoint(::dk::igi_selection_anchor_x, ::dk::igi_selection_anchor_y);
+        Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, std::min(start.x, mouse_x()), std::min(start.y, mouse_y()),
+                           std::abs(start.x - mouse_x()), std::abs(start.y - mouse_y()), 92);
+    }
     IGI_DisplayMessages();
     const int time = Endcond_TimeRemaining(local_team());
     if (time != -1) {
@@ -2287,13 +2333,15 @@ void IGI_DoEdgeScroll(int left, int right, int top, int bottom) {
         if (Key_Pressed(0xC8)) --direction_y;
         else if (Key_Pressed(0xD0)) ++direction_y;
     }
+    const auto before = view3d::Centre();
     const int x = view_x(), y = view_y();
     const auto step = edge_scroll_stepper.advance(EdgeScrollStepper::Clock::now(),
                                                   direction_x, direction_y, scroll_speed());
     if (step.x || step.y) Map_ScrollBy(step.x, step.y);
     // A subpixel step is still active; do not throw away its accumulated motion.
     const bool subpixel = !step.x && !step.y && (direction_x || direction_y) && scroll_speed();
-    if (!subpixel && x == view_x() && y == view_y()) {
+    const auto after = view3d::Centre();
+    if (!subpixel && x == view_x() && y == view_y() && before.x == after.x && before.y == after.y) {
         edge_scroll_stepper.reset_motion();
         ::dk::IGI_SliderUpdateUserValue(83);
     } else {
@@ -2495,14 +2543,17 @@ void IGI_UpdateCursor() {
     }
     if (Mouse_Shown()) {
         const auto layout = ComputeGameplayLayout(Video_OffScreenXSize(), Video_OffScreenYSize());
-        if (mouse_x() <= 0) cursor = tile_view_x() > 0 ? 41 : 49;
-        else if (mouse_x() >= layout.frame_w - 1) cursor = view_x() + Map_ViewPixelXSize() < map_width() * 24 ? 42 : 50;
+        const auto room = ui_canvas::Scene() ? view3d::Free()
+            : view3d::Room{tile_view_x() > 0, view_x() + Map_ViewPixelXSize() < map_width() * 24,
+                           tile_view_y() > 0, view_y() + Map_ViewPixelYSize() < map_height() * 24};
+        if (mouse_x() <= 0) cursor = room.left ? 41 : 49;
+        else if (mouse_x() >= layout.frame_w - 1) cursor = room.right ? 42 : 50;
         if (mouse_y() <= 0) {
-            if (tile_view_y() <= 0) cursor = 51;
+            if (!room.up) cursor = 51;
             else if (cursor == 41) cursor = 45;
             else cursor = cursor == 42 ? 46 : 43;
         } else if (mouse_y() >= layout.frame_h - 1) {
-            if (view_y() + Map_ViewPixelYSize() >= map_height() * 24) cursor = 52;
+            if (!room.down) cursor = 52;
             else if (cursor == 41) cursor = 47;
             else cursor = cursor == 42 ? 48 : 44;
         }
@@ -2548,9 +2599,10 @@ void IGI_UpdateDisplay() {
         break;
     }
     case 37: {
-        const int x = (static_cast<std::uint16_t>(screen_to_x(mouse_x())) + 12) / 24;
+        const auto place = IGI_ScreenToMap(mouse_x(), mouse_y());
+        const int x = (place.x + 12) / 24;
         tile_x = static_cast<std::uint16_t>((std::max)(1, (std::min)(x, sub(map_width(), 1))));
-        const int y = (static_cast<std::uint16_t>(screen_to_y(mouse_y())) + 12) / 24;
+        const int y = (place.y + 12) / 24;
         tile_y = static_cast<std::uint16_t>((std::max)(1, (std::min)(y, sub(map_height(), 1))));
         break;
     }

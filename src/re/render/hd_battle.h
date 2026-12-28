@@ -3,6 +3,7 @@
 #include "core/dk_structs.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // The battlefield in high resolution and full colour.
@@ -16,9 +17,20 @@ namespace dk::hd_battle {
 bool Available(); // The player has the artwork.
 // width, height: the visible battlefield in game pixels. scale: its zoom.
 bool Configure(int width, int height, int scale);
+// The same for view3d: ground and sprites are handed to it, and Pixels() stays empty.
+bool ConfigureScene(int width, int height, int ground_scale, int sprite_scale);
 void Disable();
 bool Active() noexcept;
 const std::uint32_t* Pixels() noexcept; // 0xAARRGGBB, width * scale by height * scale.
+
+// The ground as a ring of tiles, for view3d: tile (x, y) is at the remainders of the ring's size.
+struct Ground {
+    const std::uint32_t* pixels{};
+    int width{}, height{}, side{}; // side: pixels along a tile.
+    unsigned version{};            // Changes with the size.
+    std::vector<std::pair<int, int>> changed; // Columns and rows to upload.
+};
+Ground& GroundForUpload() noexcept;
 
 void Forget(); // Artwork is about to be freed.
 

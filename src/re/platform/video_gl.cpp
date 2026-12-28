@@ -1,4 +1,5 @@
 #include "platform/video_gl_filters.h"
+#include "platform/video_gl_scene.h"
 
 #include <algorithm>
 #include <array>
@@ -311,6 +312,8 @@ bool Presenter::DrawIndexed(const std::uint8_t*, const std::uint32_t*, bool, Vie
     return false;
 }
 
+bool Presenter::SetScene(bool, Viewport, float) { return false; }
+bool Presenter::SceneFailed() const { return false; }
 bool Presenter::SetVideo(const VideoPicture&) { return false; }
 bool Presenter::DrawVideo(int, int, bool, float, float) { return false; }
 void Presenter::ReleaseVideo() {}
@@ -444,6 +447,14 @@ const char* GlesFragmentShaderSource() noexcept {
            "}\n";
 }
 
+// The interface over the three-dimensional view.
+constexpr const char* over_fragment_shader =
+    "#version 100\n"
+    "precision mediump float;\n"
+    "varying vec2 v_uv;\n"
+    "uniform sampler2D u_tex;\n"
+    "void main() { gl_FragColor = texture2D(u_tex, v_uv).bgra; }\n";
+
 // Dark scenes of the original movies rest on a grey of up to 12 instead of black, so the darkest shades are deepened.
 constexpr const char* video_fragment_shader =
     "#version 100\n"
@@ -524,7 +535,8 @@ bool Presenter::Open(SDL_Window* window, std::string& info, std::string& error) 
     const auto vertex = CompileShader(api, GL_VERTEX_SHADER, GlesVertexShaderSource(), error);
     if (!vertex) return fail();
     const bool linked = LinkProgram(api, vertex, GlesFragmentShaderSource(), program_, error) &&
-                        LinkProgram(api, vertex, GlesIndexedFragmentShaderSource(), indexed_program_, error);
+                        LinkProgram(api, vertex, GlesIndexedFragmentShaderSource(), indexed_program_, error) &&
+                        LinkProgram(api, vertex, over_fragment_shader, over_program_, error);
     api.glDeleteShader(vertex);
     if (!linked) return fail();
 
@@ -586,6 +598,8 @@ void Presenter::Close() {
         if (gles_ && context_current) {
             ReleaseVideo();
             ReleaseFrame();
+            if (scene_) scene_->Release();
+            if (over_program_) gles_->glDeleteProgram(over_program_);
             if (program_) gles_->glDeleteProgram(program_);
             if (indexed_program_) gles_->glDeleteProgram(indexed_program_);
             if (palette_texture_) gles_->glDeleteTextures(1, &palette_texture_);
@@ -593,6 +607,10 @@ void Presenter::Close() {
         ReleasePixelFilters(context_current);
         SDL_GL_DeleteContext(context_);
     }
+    delete scene_;
+    scene_ = nullptr;
+    scene_shown_ = false;
+    over_program_ = 0;
     delete gles_;
     gles_ = nullptr;
     texture_ = program_ = indexed_program_ = palette_texture_ = 0;
@@ -698,15 +716,33 @@ bool Presenter::DrawIndexed(const std::uint8_t* indices, const std::uint32_t* pa
     return drawn;
 }
 
+bool Presenter::SceneFailed() const { return scene_ && scene_->Failed(); }
+
+bool Presenter::SetScene(bool shown, Viewport area, float brightness) {
+    if (shown && gles_ && !scene_) scene_ = new (std::nothrow) SceneRenderer(*gles_);
+    scene_shown_ = shown && scene_;
+    scene_area_ = area;
+    scene_brightness_ = brightness;
+    return scene_shown_;
+}
+
 bool Presenter::DrawGlesFrame(Viewport viewport, int drawable_height, FrameFormat format, std::string* error) {
     auto& api = *gles_;
-    const auto* filter = UsePixelFilter(viewport, format);
+    const bool over = scene_shown_ && format == FrameFormat::Rgba;
+    const auto* filter = over ? nullptr : UsePixelFilter(viewport, format);
     const bool indexed = format == FrameFormat::Indexed8;
-    const GLint position = filter ? filter->position : indexed ? indexed_position_location_ : position_location_;
-    const GLint uv = filter ? filter->uv : indexed ? indexed_uv_location_ : uv_location_;
-    if (!filter) api.glUseProgram(indexed ? indexed_program_ : program_);
+    const GLint position = over ? api.glGetAttribLocation(over_program_, "a_position")
+        : filter ? filter->position : indexed ? indexed_position_location_ : position_location_;
+    const GLint uv = over ? api.glGetAttribLocation(over_program_, "a_uv") : filter ? filter->uv : indexed ? indexed_uv_location_ : uv_location_;
     api.glClearColor(0, 0, 0, 1);
     api.glClear(GL_COLOR_BUFFER_BIT);
+    if (over) {
+        scene_->Draw(view3d::Current(), scene_area_, drawable_height, scene_brightness_);
+        RestoreTextures();
+        api.glEnable(GL_BLEND);
+        api.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    if (!filter) api.glUseProgram(over ? over_program_ : indexed ? indexed_program_ : program_);
     api.glViewport(viewport.x, drawable_height - viewport.y - viewport.h, viewport.w, viewport.h);
     constexpr GLfloat positions[]{-1, 1, -1, -1, 1, 1, 1, -1};
     constexpr GLfloat uvs[]{0, 0, 0, 1, 1, 0, 1, 1};
@@ -717,6 +753,7 @@ bool Presenter::DrawGlesFrame(Viewport viewport, int drawable_height, FrameForma
     api.glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     api.glDisableVertexAttribArray(position);
     api.glDisableVertexAttribArray(uv);
+    if (over) api.glDisable(GL_BLEND);
     if (!check_frame_error_) return true;
     const auto code = api.glGetError();
     if (code == GL_NO_ERROR) {

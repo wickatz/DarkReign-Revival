@@ -40,6 +40,8 @@ void Sortdisp_UpdateLayer(DISPLAY_ELEMENT* element, unsigned target_layer);
 const std::uint8_t* Sortdisp_GetPalette(const DISPLAY_ELEMENT* element);
 void Sortdisp_DisplayList(DISPLAY_ELEMENT** const* layer);
 void Sortdisp_DisplayLists();
+// Where the sprite touches the ground, in the battlefield frame.
+PATH_POINT Sortdisp_Foot(const DISPLAY_ELEMENT* element);
 void Sortdisp_GetXY(const DISPLAY_ELEMENT* element, int* x, int* y);
 void Sortdisp_GetExtent(const DISPLAY_ELEMENT* element, int* left, int* top,
     int* right, int* bottom);

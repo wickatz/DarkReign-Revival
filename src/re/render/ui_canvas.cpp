@@ -5,6 +5,7 @@
 #include "render/backbuf.h"
 #include "render/hd_art.h"
 #include "render/hd_battle.h"
+#include "render/view3d.h"
 
 #include <algorithm>
 #include <array>
@@ -43,12 +44,13 @@ struct View {
     int origin_y{}, logical_top{}; // The battlefield view starts below the top bar.
     double text_scale = 1;
     Rect bounds{};
+    bool unclipped{}; // Clip rectangles belong to a different view.
 
     int X(int x) const { return origin_x + static_cast<int>(std::floor(x * scale_x + 0.5)); }
     int Y(int y) const { return origin_y + static_cast<int>(std::floor((y - logical_top) * scale_y + 0.5)); }
     Rect Area(int x, int y, int w, int h) const { return {X(x), Y(y), X(x + w), Y(y + h)}; }
     Rect Clipped(const Clip* clip) const {
-        return clip ? intersect(bounds, Area(clip->x, clip->y, clip->width, clip->height)) : bounds;
+        return clip && !unclipped ? intersect(bounds, Area(clip->x, clip->y, clip->width, clip->height)) : bounds;
     }
 };
 
@@ -96,6 +98,8 @@ struct State {
     std::vector<std::uint8_t> under_cursor;
     std::vector<std::uint32_t> colors_under_cursor;
     Rect cursor{};
+    bool anchored{};
+    PATH_POINT anchor{};
 };
 State state;
 
@@ -110,7 +114,17 @@ std::uint32_t entry_color(std::uint8_t index) {
     return 0xFF000000U | static_cast<std::uint32_t>(c.red) << 16 | static_cast<std::uint32_t>(c.green) << 8 | c.blue;
 }
 
+constexpr std::uint32_t see_through = 1; // The three-dimensional battlefield shows here. Zero would mean no colour.
+
 std::uint32_t mix_colors(std::uint32_t under, std::uint32_t over, int alpha) {
+    if (const int covered = static_cast<int>(under >> 24); covered < 255) {
+        const int below = covered * (255 - alpha) / 255, whole = alpha + below;
+        if (!whole) return under;
+        std::uint32_t result = static_cast<std::uint32_t>(whole) << 24;
+        for (const int shift : {0, 8, 16})
+            result |= static_cast<std::uint32_t>(((over >> shift & 255) * alpha + (under >> shift & 255) * below) / whole) << shift;
+        return result;
+    }
     std::uint32_t result = 0xFF000000U;
     for (const int shift : {0, 8, 16}) {
         const int from = under >> shift & 255, to = over >> shift & 255;
@@ -436,6 +450,19 @@ void fill(const Rect& area, int color) {
 }
 
 // ---------------------------------------------------------------- pictures
+
+// The view for drawing at a place in the current frame.
+View view_at(double x, double y) {
+    if (state.view != &state.map_view || !view3d::Active()) return *state.view;
+    if (state.anchored) { x = state.anchor.x; y = state.anchor.y; }
+    const auto spot = view3d::Project(x + view_pixel_origin.x, y - top_bar + view_pixel_origin.y);
+    View view = state.map_view;
+    view.scale_x = view.scale_y = spot.scale;
+    view.origin_x += static_cast<int>(std::lround(spot.x - x * spot.scale));
+    view.origin_y += static_cast<int>(std::lround(spot.y - (y - top_bar) * spot.scale));
+    view.unclipped = true;
+    return view;
+}
 
 struct Source { const std::uint8_t* rgb; int pitch; double left, top, width, height; };
 
@@ -817,6 +844,13 @@ bool Configure(int width, int height, int frame_w, int frame_h, MapScale wanted,
         state.editor = wanted.editor;
         state.map_w = (view_w + map_scale - 1) / map_scale * shrink + side_bar;
         state.map_h = (view_h + map_scale - 1) / map_scale * shrink + top_bar;
+        const bool scene = view3d::Wanted() && full_color && shrink == 1 && !wanted.editor;
+        const int detail = std::max(2, map_scale); // Pixels for one of the game's at the normal zoom.
+        if (scene) {
+            const auto box = view3d::Configure(view_w, view_h, detail);
+            state.map_w = box.width + side_bar;
+            state.map_h = box.height + top_bar;
+        }
         state.map.assign(static_cast<std::size_t>(state.map_w) * state.map_h, 0);
         auto& map = state.map_view;
         map = {};
@@ -830,7 +864,11 @@ bool Configure(int width, int height, int frame_w, int frame_h, MapScale wanted,
         map.bounds = {0, map.origin_y, view_w, height};
         if (full_color) state.colors.assign(state.pixels.size(), 0);
         // At its original size the battlefield has no room for more detail.
-        if (full_color && (map_scale > 1 || wanted.editor)) hd_battle::Configure(state.map_w - side_bar, state.map_h - top_bar, map_scale);
+        if (scene) {
+            constexpr int largest = 4096; // Every graphics card takes textures of this size.
+            const int ground = std::clamp(largest / (std::max(state.map_w - side_bar, state.map_h - top_bar) + 48), 1, detail);
+            hd_battle::ConfigureScene(state.map_w - side_bar, state.map_h - top_bar, ground, std::min(detail + 1, 4));
+        } else if (full_color && (map_scale > 1 || wanted.editor)) hd_battle::Configure(state.map_w - side_bar, state.map_h - top_bar, map_scale);
     } catch (const std::bad_alloc&) {
         Disable();
         return false;
@@ -894,6 +932,7 @@ void Picture(const std::uint8_t* pixels, int source_width, int source_height, in
 
 void Disable() {
     state = {};
+    view3d::Disable();
     hd_battle::Disable();
 }
 bool Active() noexcept { return state.active; }
@@ -921,6 +960,50 @@ int MapY(int y) noexcept {
     if (!state.active) return y;
     return top_bar + static_cast<int>(std::floor(((y + 0.5) * state.interface_view.scale_y - state.map_view.origin_y) / state.map_view.scale_y));
 }
+bool Scene() noexcept { return state.active && view3d::Active(); }
+
+Area MapArea() noexcept {
+    const auto& area = state.map_view.bounds;
+    return {area.left, area.top, area.right - area.left, area.bottom - area.top};
+}
+
+namespace {
+view3d::Point in_window(int x, int y) {
+    return {(x + 0.5) * state.interface_view.scale_x, (y + 0.5) * state.interface_view.scale_y - state.map_view.origin_y};
+}
+PATH_POINT whole(const view3d::Point& place) { return {static_cast<int>(std::floor(place.x)), static_cast<int>(std::floor(place.y))}; }
+} // namespace
+
+PATH_POINT MapPoint(int x, int y) {
+    const auto place = in_window(x, y);
+    return whole(view3d::Unproject(place.x, place.y));
+}
+
+PATH_POINT ScreenPoint(int x, int y) {
+    const auto spot = view3d::Project(x, y);
+    return whole({spot.x / state.interface_view.scale_x, (spot.y + state.map_view.origin_y) / state.interface_view.scale_y});
+}
+
+bool PickSprite(int x, int y, int index, PATH_POINT& found) {
+    const auto place = in_window(x, y);
+    view3d::Point result;
+    if (!view3d::Pick(place.x, place.y, index, result)) return false;
+    found = whole(result);
+    return true;
+}
+
+void Zoom(double steps, int x, int y) {
+    if (!Scene()) return;
+    const auto area = state.map_view.bounds;
+    auto place = in_window(x, y);
+    if (place.x < 0 || place.y < 0 || place.x >= area.right || place.y >= area.bottom - area.top)
+        place = {area.right / 2.0, (area.bottom - area.top) / 2.0};
+    view3d::Zoom(steps, place.x, place.y);
+}
+
+Anchor::Anchor(PATH_POINT foot) noexcept { state.anchored = true; state.anchor = foot; }
+Anchor::~Anchor() { state.anchored = false; }
+
 double MapPixel() noexcept { return state.active ? state.interface_view.scale_x / state.map_view.scale_x : 1; }
 
 TILE_BITMAP Frame() noexcept {
@@ -1001,10 +1084,21 @@ void BeginMap() {
     target->width = state.map_w;
     target->height = state.map_h;
     state.view = nullptr;
+    view3d::BeginScene();
 }
 
 void BeginMapOverlay() {
     if (!state.active) return;
+    if (view3d::Active()) {
+        view3d::FinishScene();
+        const auto area = state.map_view.bounds;
+        for (int y = area.top; y < area.bottom; ++y) {
+            std::fill_n(pixel(area.left, y), area.right - area.left, std::uint8_t{});
+            std::fill_n(full_color(area.left, y), area.right - area.left, see_through);
+        }
+        state.view = &state.map_view;
+        return;
+    }
     if (state.map_shrink > 1) {
         shrink_map();
         state.view = &state.map_view;
@@ -1080,20 +1174,64 @@ void EndMap() {
 
 void Box(const Clip* clip, int x, int y, int width, int height, int color) {
     const bool everything = state.menu && !clip && x <= 0 && y <= 0 && x + width >= menu_width && y + height >= menu_height;
-    auto area = state.view->Area(x, y, width, height);
+    const auto view = view_at(x + width / 2.0, y + height / 2.0);
+    auto area = view.Area(x, y, width, height);
     if (state.map_shrink > 1 && width > 0 && height > 0) { // Thin lines stay visible on a small map.
         area.right = std::max(area.right, area.left + 1);
         area.bottom = std::max(area.bottom, area.top + 1);
     }
-    fill(everything ? state.view->bounds : intersect(state.view->Clipped(clip), area), color);
+    fill(everything ? view.bounds : intersect(view.Clipped(clip), area), color);
 }
 
+namespace {
+
+void stroke(const Rect& bounds, double ax, double ay, double bx, double by, double width, int color) {
+    const bool wide = std::abs(bx - ax) >= std::abs(by - ay);
+    if (wide ? ax > bx : ay > by) { std::swap(ax, bx); std::swap(ay, by); }
+    const double span = wide ? bx - ax : by - ay, slope = span > 0 ? (wide ? by - ay : bx - ax) / span : 0;
+    const double thickness = width * std::hypot(1, slope), from = wide ? ax : ay;
+    const auto at = [](double value) { return static_cast<int>(std::lround(value)); };
+    for (int step = std::max(at(from - width / 2), wide ? bounds.left : bounds.top),
+             end = std::min(at(from + span + width / 2), wide ? bounds.right : bounds.bottom); step < end; ++step) {
+        const double centre = (wide ? ay : ax) + std::clamp(step + 0.5 - from, 0.0, span) * slope;
+        const int first = at(centre - thickness / 2), last = std::max(first + 1, at(centre + thickness / 2));
+        fill(intersect(bounds, wide ? Rect{step, first, step + 1, last} : Rect{first, step, last, step + 1}), color);
+    }
+}
+
+// Darkens or colours what is there. Over the three-dimensional battlefield a cover of one colour does the same.
+struct Shade {
+    const hd_battle::Tint* tint{}; // None without full colour.
+    std::uint32_t cover = 0xFF000000U;
+    int alpha{};
+
+    explicit Shade(const std::uint8_t* colors) {
+        if (state.colors.empty()) return;
+        tint = &hd_battle::FindTint(colors);
+        const auto dark = (*tint)(0xFF000000U), light = (*tint)(0xFFFFFFFFU);
+        const auto sum = [](std::uint32_t c) { return static_cast<int>((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)); };
+        alpha = std::clamp(255 - (sum(light) - sum(dark)) / 3, 1, 255);
+        for (const int shift : {0, 8, 16}) cover |= std::min(255U, (dark >> shift & 255) * 255 / alpha) << shift;
+    }
+    std::uint32_t operator()(std::uint32_t color) const { return color >> 24 == 255 ? (*tint)(color) : mix_colors(color, cover, alpha); }
+};
+
+} // namespace
+
 void Line(const Clip* clip, int x1, int y1, int x2, int y2, int color) {
-    if (x1 == x2 || y1 == y2) {
+    const auto start = view_at(x1, y1), finish = view_at(x2, y2);
+    const bool draped = start.unclipped && !state.anchored; // Each end is at its own place on the ground.
+    if (!draped && (x1 == x2 || y1 == y2)) {
         Box(clip, std::min(x1, x2), std::min(y1, y2), std::abs(x2 - x1) + 1, std::abs(y2 - y1) + 1, color);
         return;
     }
-    const auto& view = *state.view;
+    if (draped) {
+        const double ax = start.X(x1) + start.scale_x / 2, ay = start.Y(y1) + start.scale_y / 2;
+        const double bx = finish.X(x2) + finish.scale_x / 2, by = finish.Y(y2) + finish.scale_y / 2;
+        stroke(start.bounds, ax, ay, bx, by, start.scale_x, color);
+        return;
+    }
+    const auto& view = start;
     const auto bounds = view.Clipped(clip);
     const bool wide = std::abs(x2 - x1) >= std::abs(y2 - y1);
     if (wide ? x1 > x2 : y1 > y2) { std::swap(x1, x2); std::swap(y1, y2); }
@@ -1112,7 +1250,7 @@ void Line(const Clip* clip, int x1, int y1, int x2, int y2, int color) {
 }
 
 void Circle(const Clip* clip, int x, int y, int radius, int color) {
-    const auto& view = *state.view;
+    const auto view = view_at(x, y);
     const auto bounds = view.Clipped(clip);
     const double cx = view.X(x) + view.scale_x / 2, cy = view.Y(y) + view.scale_y / 2;
     const double outer = (radius + 0.5) * view.scale_y, inner = std::max(0.0, (radius - 0.5) * view.scale_y);
@@ -1130,13 +1268,41 @@ void Circle(const Clip* clip, int x, int y, int radius, int color) {
 }
 
 void Remap(const Clip* clip, int x, int y, int width, int height, const std::uint8_t* colors) {
-    const auto area = intersect(state.view->Clipped(clip), state.view->Area(x, y, width, height));
+    const auto view = view_at(x + width / 2.0, y + height / 2.0);
+    const Shade shade(colors);
+    if (view.unclipped && !state.anchored) {
+        // A piece of the ground, between its four corners.
+        std::array<view3d::Spot, 4> corners;
+        for (int i = 0; i < 4; ++i)
+            corners[i] = view3d::Project(view_pixel_origin.x + x + (i == 1 || i == 2 ? width : 0),
+                                         view_pixel_origin.y + y - top_bar + (i > 1 ? height : 0));
+        for (auto& corner : corners) corner.y += state.map_view.origin_y;
+        const auto [low, high] = std::ranges::minmax(corners, {}, &view3d::Spot::y);
+        for (int row = std::max(view.bounds.top, static_cast<int>(std::lround(low.y)));
+             row < std::min(view.bounds.bottom, static_cast<int>(std::lround(high.y))); ++row) {
+            double left = 1e9, right = -1e9;
+            for (int i = 0; i < 4; ++i) {
+                const auto &a = corners[i], &b = corners[(i + 1) % 4];
+                const double middle = row + 0.5;
+                if ((a.y <= middle) == (b.y <= middle)) continue;
+                const double across = std::lerp(a.x, b.x, (middle - a.y) / (b.y - a.y));
+                left = std::min(left, across);
+                right = std::max(right, across);
+            }
+            if (left > right) continue;
+            const int from = std::max(view.bounds.left, static_cast<int>(std::lround(std::max(left, 0.0))));
+            const int to = std::min(view.bounds.right, static_cast<int>(std::lround(right)));
+            for (int column = from; column < to; ++column)
+                if (auto& out = *full_color(column, row)) out = shade(out);
+        }
+        return;
+    }
+    const auto area = intersect(view.Clipped(clip), view.Area(x, y, width, height));
     if (area.empty()) return;
-    const auto* tint = state.colors.empty() ? nullptr : &hd_battle::FindTint(colors);
     for (int row = area.top; row < area.bottom; ++row) {
         for (auto *out = pixel(area.left, row), *end = out + (area.right - area.left); out != end; ++out) *out = colors[*out];
-        if (tint)
-            for (auto *out = full_color(area.left, row), *end = out + (area.right - area.left); out != end; ++out) if (*out) *out = (*tint)(*out);
+        if (shade.tint)
+            for (auto *out = full_color(area.left, row), *end = out + (area.right - area.left); out != end; ++out) if (*out) *out = shade(*out);
     }
 }
 
@@ -1144,6 +1310,7 @@ void RemapTriangle(const Clip* clip, int x, int y, int width, int height, const 
     // The right angle is at (x, y); each side runs left or up when its size is negative.
     const auto& view = *state.view;
     const auto bounds = view.Clipped(clip);
+    const Shade shade(colors);
     const int left = width < 0 ? x + width + 1 : x, top = height < 0 ? y + height + 1 : y;
     const auto area = view.Area(left, top, std::abs(width), std::abs(height));
     const double w = area.right - area.left, h = area.bottom - area.top;
@@ -1155,7 +1322,7 @@ void RemapTriangle(const Clip* clip, int x, int y, int width, int height, const 
         for (int column = from; column < to; ++column) {
             auto& out = *pixel(column, row);
             out = colors[out];
-            if (auto* better = full_color(column, row); better && *better) *better = hd_battle::FindTint(colors)(*better);
+            if (auto* better = full_color(column, row); better && *better) *better = shade(*better);
         }
     }
 }
@@ -1182,7 +1349,7 @@ void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int
     height = std::min(height, source->height - sy);
     if (width <= 0 || height <= 0) return;
     refresh_palette();
-    const auto& view = *state.view;
+    const auto view = view_at(x + width / 2.0, y + height / 2.0);
     const auto area = view.Area(x, y, width, height);
     const auto bounds = view.Clipped(clip);
     if (area.empty() || intersect(area, bounds).empty()) return;
@@ -1201,7 +1368,8 @@ void Blit(const Clip* clip, int x, int y, const TILE_BITMAP* source, int sx, int
 bool Sprite(const Clip* clip, int x, int y, const std::uint8_t* source, int width, int height,
             const std::uint8_t* colors, int effect, int opacity) {
     if (state.colors.empty()) return false;
-    const auto area = state.view->Area(x, y, width, height), visible = intersect(area, state.view->Clipped(clip));
+    const auto view = view_at(x + width / 2.0, y + height / 2.0);
+    const auto area = view.Area(x, y, width, height), visible = intersect(area, view.Clipped(clip));
     if (visible.empty()) return false;
     const auto* icon = hd_battle::FindIcon(source, width, height, area.right - area.left, area.bottom - area.top, colors, effect);
     if (!icon) return false;
@@ -1223,7 +1391,8 @@ bool Text(const Clip* clip, int x, int y, const char* string, int length, int wi
     if (!style.Usable()) return false;
     const auto shade = [colors](int index) { return colors ? colors[index] : static_cast<std::uint8_t>(index); };
     if (style.ground) Box(clip, x, y, width, font.height - 1, shade(style.ground));
-    const auto& view = *state.view;
+    const auto view = view_at(x + width / 2.0, y);
+    const bool on_map = state.view == &state.map_view;
     const auto bounds = view.Clipped(clip);
     const double scale = view.text_scale;
     const double em = (style.baseline - style.top) / capital_height * scale;
@@ -1237,8 +1406,8 @@ bool Text(const Clip* clip, int x, int y, const char* string, int length, int wi
     const double spacing = std::clamp((available - natural * stretch) / std::max(1, length), 0.0, 0.6 * scale);
     // Labels on the battlefield may be larger than its zoom; grow them up and out.
     const double grow_x = width * (scale - view.scale_x) / 2, grow_y = style.baseline * (scale - view.scale_y);
-    const double left = &view == &state.map_view ? view.X(x) - grow_x : view.X(x);
-    const double top = &view == &state.map_view ? view.Y(y) - grow_y : view.Y(y);
+    const double left = on_map ? view.X(x) - grow_x : view.X(x);
+    const double top = on_map ? view.Y(y) - grow_y : view.Y(y);
     const int baseline = static_cast<int>(std::lround(top + style.baseline * scale));
     const int drop = shadowed ? std::max(1, static_cast<int>(std::lround(scale * 0.75))) : 0;
     // Too small a letter would be all rim.

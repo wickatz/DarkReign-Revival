@@ -28,7 +28,11 @@ struct FilterProgram {
     X(glCompileShader) X(glGetShaderiv) X(glGetShaderInfoLog) X(glCreateProgram) X(glAttachShader) \
     X(glLinkProgram) X(glGetProgramiv) X(glGetProgramInfoLog) X(glDeleteShader) X(glDeleteProgram) \
     X(glUseProgram) X(glGetAttribLocation) X(glGetUniformLocation) X(glUniform1i) X(glUniform1f) X(glUniform2f) X(glEnable) X(glBlendFunc) \
-    X(glEnableVertexAttribArray) X(glDisableVertexAttribArray) X(glVertexAttribPointer) X(glDrawArrays)
+    X(glEnableVertexAttribArray) X(glDisableVertexAttribArray) X(glVertexAttribPointer) X(glDrawArrays) \
+    X(glGenBuffers) X(glDeleteBuffers) X(glBindBuffer) X(glBufferData) X(glDrawElements) X(glUniform4f) X(glUniformMatrix4fv) \
+    X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D) X(glCheckFramebufferStatus) \
+    X(glGenRenderbuffers) X(glDeleteRenderbuffers) X(glBindRenderbuffer) X(glRenderbufferStorage) X(glFramebufferRenderbuffer) \
+    X(glCopyTexSubImage2D) X(glDepthFunc) X(glDepthMask)
 
 struct GlesFunctions {
 #define MEMBER(name) decltype(&::name) name = nullptr;

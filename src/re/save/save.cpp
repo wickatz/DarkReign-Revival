@@ -32,6 +32,7 @@
 #include "sim/iterate.h"
 #include "core/line.h"
 #include "world/map.h"
+#include "render/view3d.h"
 #include "world/mapgrid.h"
 #include "sim/orders.h"
 #include "render/ovl.h"
@@ -217,8 +218,9 @@ void visit_gameplay_globals(GameplayGlobals& state, Visit visit) {
 }
 
 bool write_gameplay_globals(CFILE* file) {
+    const auto place = Map_ScrollPlace();
     GameplayGlobals state{
-        view_pixel_origin, view_tile_coordinates, view_subtile_offset, g_timer_cycles,
+        place, {place.x / 24, place.y / 24}, {place.x % 24, place.y % 24}, g_timer_cycles,
         building_warning_prior, building_warning_scan, building_warning_found,
         g_viewing_team, g_instant_action, random_sync_seed(), random_non_sync_seed(), next_id(),
         Projectile_GetNextID(), Path_GetPoolSaveState(), end_conditions
@@ -251,6 +253,7 @@ void apply_gameplay_globals(const GameplayGlobals& state) {
     view_pixel_origin = state.pixel_origin;
     view_tile_coordinates = state.tile_coordinates;
     view_subtile_offset = state.subtile_offset;
+    if (view3d::Active()) Map_ScrollTo(state.pixel_origin.x, state.pixel_origin.y);
     g_timer_cycles = state.timer;
     building_warning_prior = state.warning_prior;
     building_warning_scan = state.warning_scan;

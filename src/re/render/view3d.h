@@ -1,0 +1,110 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+// The battlefield in three dimensions.
+//
+// The game still plays on its flat map. While this is active, the ground is drawn
+// as a landscape with the map's own heights, seen by a tilted camera, and every
+// sprite stands or lies on it. The game believes in a larger view that covers all
+// the camera sees, so it keeps finding, sorting and uncovering things by itself.
+//
+// Units: a map pixel is 1/24 tile; heights are in map pixels too. Screen positions
+// are window pixels from the top left corner of the battlefield.
+namespace dk::view3d {
+
+struct Point { double x{}, y{}; };
+struct Spot { double x{}, y{}, scale = 1, depth{}; }; // scale: window pixels per map pixel there.
+struct Size { int width{}, height{}; };
+
+bool Wanted() noexcept;
+void SetWanted(bool wanted) noexcept;
+void GiveUp() noexcept; // The graphics card can't show it.
+
+// width, height: the battlefield on screen. scale: window pixels per map pixel at the
+// normal zoom. Returns the size of the view the game has to keep up to date, in map pixels.
+Size Configure(int width, int height, int scale);
+void Disable();
+bool Active() noexcept;
+
+// ------------------------------------------------------------------- camera
+
+// These return where the game's own large view goes: near the edges of the map the camera
+// can move further than that.
+// ScrollTo takes the corner a flat view of the same window would have, so that saved games
+// and bookmarks mean the same in both.
+void ScrollTo(int& x, int& y);
+void ScrollBy(int& x, int& y);
+void CentreOn(int& x, int& y); // x, y: a place on the map, then the view.
+Point Corner() noexcept;       // For ScrollTo, later. Always on the map.
+Point Centre() noexcept;       // What the camera looks at. Kept after Disable.
+struct Room { bool left, right, up, down; };
+Room Free() noexcept; // Where the camera can still move.
+// steps: positive to come closer. The ground under (x, y) stays where it is.
+void Zoom(double steps, double x, double y);
+void TerrainChanged() noexcept;
+
+Spot Project(double map_x, double map_y);             // A place on the ground.
+Spot Project(double map_x, double map_y, double height);
+Point Unproject(double x, double y);                  // The ground under a place on screen.
+double Height(double map_x, double map_y);
+bool Sees(double map_x, double map_y);
+void Outline(Point (&corners)[4]); // The part of the map in view, clockwise from the top left.
+
+// -------------------------------------------------------------------- scene
+
+struct Vertex { float x, y, z, u, v, fog_u, fog_v; }; // Position in clip space.
+enum class Paint : std::uint8_t {
+    Picture, // Colour with coverage.
+    Light,   // Multiplies what is there by twice its value.
+    Ripple,  // Shows what is there from somewhere else. Red and green: how far, blue: light.
+};
+struct Batch { Paint paint; int page, first, count; };
+struct Patch { int page, x, y, width, height; std::vector<std::uint32_t> pixels; };
+constexpr int page_side = 2048;
+constexpr float ripple_step = 3; // Values per map pixel in a ripple, around 128.
+
+struct Scene {
+    std::uint64_t serial{}; // Zero while there is nothing to show.
+    int width{}, height{};
+    float matrix[16]{};     // From tiles (x, y, height) to clip space.
+    int left{}, top{}, right{}, bottom{}; // The tiles that are drawn.
+    float fog_x{}, fog_y{}, fog_w{}, fog_h{}; // The place of the fog on the map, in tiles.
+    int fog_width{}, fog_height{};
+    float ripple_scale{};
+    std::vector<std::uint8_t> fog;
+    std::vector<Vertex> vertices;
+    std::vector<Batch> batches;
+};
+
+// The ground as a grid of heights in tiles, `subdivisions` steps to the tile.
+constexpr int subdivisions = 4;
+struct Terrain { int version{}, columns{}, rows{}; std::vector<float> heights; };
+
+void BeginScene();  // At the start of the game's drawing.
+void FinishScene(); // Everything on the ground is drawn.
+void Commit();      // Show the finished scene from now on.
+const Scene& Current() noexcept;
+const Terrain& Ground() noexcept;
+std::vector<Patch>& Patches() noexcept; // Pictures for the pages, until they are uploaded.
+
+// Where the next sprites belong. x, y: their footing, in the pixels of the game's view.
+void Stand(int x, int y);
+void Lie();
+
+struct Slot { int page = -1, x{}, y{}, width{}, height{}; };
+// Empty when the pages are full; they are then cleared for the next frame.
+Slot AddPicture(int width, int height, std::vector<std::uint32_t>&& pixels);
+std::uint32_t PageGeneration() noexcept; // Changes when every slot becomes invalid.
+void ForgetPictures();
+// left, top, width, height: in the game's view. angle and step only for turned pictures.
+void Draw(Paint paint, const Slot& slot, double left, double top, double width, double height);
+// Lies on the ground, with its own place in the picture for each corner: top left, top right, bottom left.
+void DrawTurned(Paint paint, const Slot& slot, double left, double top, double width, double height, const Point (&corners)[3]);
+void SetFog(int width, int height, const std::vector<std::uint8_t>& fog);
+
+// The sprite standing at a place on screen, as the place on the flat map its picture would be.
+bool Pick(double x, double y, int index, Point& place);
+
+} // namespace dk::view3d

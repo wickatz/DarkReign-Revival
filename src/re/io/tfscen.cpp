@@ -18,6 +18,7 @@
 #include "core/id.h"
 #include "sim/iterate.h"
 #include "world/map.h"
+#include "render/view3d.h"
 #include "render/ovl.h"
 #include "render/palstuff.h"
 #include "world/region.h"
@@ -432,7 +433,10 @@ int Textfile_ScenarioLoadTeam(TextfileParser* parser) {
             auto* x = &teams()[team].start.x;
             auto* y = &teams()[team].start.y;
             if (!Textfile_Get2IntParam(parser, x, y)) return 0;
-            if (team == visible_team()) Map_JumpScroll(((*x - 223) / 24) * 24, ((*y - 223) / 24) * 24);
+            if (team == visible_team()) {
+                if (view3d::Active()) Map_CentreOn(*x, *y);
+                else Map_JumpScroll(((*x - 223) / 24) * 24, ((*y - 223) / 24) * 24);
+            }
         } else parse_error(parser, 0x2D5, original_data::str_005F72D8, original_data::str_005F72FC, token);
     }
     return 1;

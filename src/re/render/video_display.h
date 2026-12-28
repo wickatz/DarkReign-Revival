@@ -69,6 +69,7 @@ struct DisplaySettings {
     int ui_scale = 0; // In-game interface size in percent; 0 follows the window.
     int screen = 0;
     ScalingFilter filter = ScalingFilter::Off;
+    bool view_3d = true; // The battlefield in three dimensions, where the full-colour pictures are installed.
     bool operator==(const DisplaySettings&) const = default;
 };
 

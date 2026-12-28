@@ -10,6 +10,7 @@
 #include "core/dk_globals.h"
 #include "render/graph.h"
 #include "render/hd_battle.h"
+#include "render/view3d.h"
 #include "render/sprite.h"
 
 #include <algorithm>
@@ -484,7 +485,10 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
     }
     if (static_cast<unsigned>(last_bucket) < static_cast<unsigned>(first_bucket)) return;
 
+    const bool lowest = layer == &display_layers()[0], low = lowest || layer == &display_layers()[1];
     const auto draw_series = [&](DISPLAY_ELEMENT* head) {
+        const bool upright = view3d::Active() && !lowest;
+        const auto foot = upright ? Sortdisp_Foot(head) : PATH_POINT{};
         for (auto* element = head; element; element = element->connected_next) {
             if (!(element->flags & visible_flag)) continue;
             auto* sprite = element->sprite;
@@ -508,6 +512,8 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
             const auto* pixels = Sprite_Pixmap(sprite, frame_id, rotation);
             Graph_BmpRleSpriteRender(backbuffer, clip_rect(), dirty_grid(), x, y, pixels,
                 width, height, colors, caps, type);
+            if (upright && !(low && type == 2)) view3d::Stand(foot.x, foot.y); // Shadows of units are flat.
+            else view3d::Lie();
             hd_battle::Sprite(sprite, frame_id, rotation, x, y, colors, type);
         }
     };
@@ -562,6 +568,16 @@ void Sortdisp_DisplayLists() {
     for (unsigned i = 4; i < sizeof(layers) / sizeof(layers[0]); ++i) {
         display_list(&layers[i]);
     }
+}
+
+PATH_POINT Sortdisp_Foot(const DISPLAY_ELEMENT* element) {
+    int hotspot_x{}, hotspot_y{};
+    get_hotspot(element, hotspot_x, hotspot_y);
+    const int width = Sprite_XSize(element->sprite), height = Sprite_YSize(element->sprite);
+    const int left = element->x - hotspot_x - ::dk::view_pixel_origin.x, top = element->y - hotspot_y - ::dk::view_pixel_origin.y + 32;
+    // Buildings are placed by their first tile.
+    const bool building = hotspot_x <= 12 && hotspot_y <= 12 && width >= 48;
+    return {left + (building ? width / 2 : hotspot_x), top + std::max(hotspot_y, height * 13 / 20)};
 }
 
 void Sortdisp_GetXY(const DISPLAY_ELEMENT* element, int* x, int* y) {

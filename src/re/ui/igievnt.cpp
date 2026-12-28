@@ -46,6 +46,7 @@
 #include "core/genllist.h"
 #include "render/graph.h"
 #include "ui/igidisp.h"
+#include "io/tftact.h"
 #include "ui/igizone.h"
 #include "sim/iterate.h"
 #include "platform/key.h"
@@ -72,6 +73,7 @@
 #include "core/utils.h"
 #include "render/video.h"
 #include "render/ui_canvas.h"
+#include "render/view3d.h"
 
 #include <algorithm>
 #include <array>
@@ -463,6 +465,18 @@ void group_select(int left, int top, int right, int bottom, UNIT_TYPE* type) {
     }, type, (::dk::igi_input.modifiers & 3) != 0);
 }
 
+// In three dimensions a rectangle on the screen isn't one on the map.
+void select_units_on_screen(PATH_POINT from, PATH_POINT to, UNIT_TYPE* type) {
+    constexpr int near = 6; // A unit is larger than its place on the map.
+    const auto [left, right] = std::minmax(from.x, to.x);
+    const auto [top, bottom] = std::minmax(from.y, to.y);
+    select_units_in([=, left = left - near, top = top - near, right = right + near, bottom = bottom + near](const UNIT& unit) {
+        if (!IGI_InView(unit.pixel_x, unit.pixel_y)) return false;
+        const auto place = ui_canvas::ScreenPoint(unit.pixel_x, unit.pixel_y);
+        return left <= place.x && place.x <= right && top <= place.y && place.y <= bottom;
+    }, type, (::dk::igi_input.modifiers & 3) != 0);
+}
+
 bool unit_can_attack(const UNIT& unit) {
     for (const auto* part = unit.primary_part; part; part = part->next) {
         if (!part->type) continue;
@@ -478,12 +492,8 @@ bool unit_can_attack(const UNIT& unit) {
 }
 
 void select_visible_units(UNIT_TYPE* type, bool extend, bool attack_only = false) {
-    const auto [left, top] = ::dk::view_pixel_origin;
-    const int right = left + Map_ViewPixelXSize();
-    const int bottom = top + Map_ViewPixelYSize();
     select_units_in([=](const UNIT& unit) {
-        return left <= unit.pixel_x && unit.pixel_x < right && top <= unit.pixel_y && unit.pixel_y < bottom &&
-               (!attack_only || unit_can_attack(unit));
+        return IGI_InView(unit.pixel_x, unit.pixel_y) && (!attack_only || unit_can_attack(unit));
     }, type, extend);
 }
 
@@ -572,8 +582,9 @@ int IGI_PlayEffectAtLocation(const SOUND_EFFECT* effect, int x, int y, int owner
     // The terrain cache can be empty for the first tick after a resize.
     const int span_x = (width + 23) / 24;
     const int span_y = (height + 23) / 24;
-    const int center_dx = stock ? 10 : (Map_ViewTileXSize() ? Map_ViewTileXSize() : span_x + 1) / 2;
-    const int center_dy = stock ? 10 : (Map_ViewTileYSize() ? Map_ViewTileYSize() : span_y + 1) / 2;
+    const auto camera = ui_canvas::Scene() ? view3d::Centre() : view3d::Point{-1, -1};
+    const int center_dx = stock ? 10 : camera.x >= 0 ? static_cast<int>(camera.x) / 24 - ::dk::view_tile_coordinates.x : (Map_ViewTileXSize() ? Map_ViewTileXSize() : span_x + 1) / 2;
+    const int center_dy = stock ? 10 : camera.y >= 0 ? static_cast<int>(camera.y) / 24 - ::dk::view_tile_coordinates.y : (Map_ViewTileYSize() ? Map_ViewTileYSize() : span_y + 1) / 2;
     const int horizontal = wrapped_difference(wrapped_difference(x, ::dk::view_tile_coordinates.x), center_dx);
     const int vertical = wrapped_difference(y, ::dk::view_tile_coordinates.y);
     const int vertical_from_center = wrapped_difference(vertical, center_dy);
@@ -1076,8 +1087,9 @@ void IGI_DoKeypadOperations() {
     }
     auto* bookmark = igi_map_bookmarks + index_by_key[key] * 2;
     if (::dk::igi_input.modifiers & 4) {
-        bookmark[0] = ::dk::view_pixel_origin.x;
-        bookmark[1] = ::dk::view_pixel_origin.y;
+        const auto place = Map_ScrollPlace();
+        bookmark[0] = place.x;
+        bookmark[1] = place.y;
     } else if (bookmark[0] != -1 && bookmark[1] != -1) {
         ::dk::Map_JumpScroll(bookmark[0], bookmark[1]);
         const auto adjust = [](int& position, int edge, int size, int span) {
@@ -1593,8 +1605,10 @@ void IGI_ScreenShot(int full_map) {
         std_message(23);
         return;
     }
-    const int span_x = Map_ViewPixelXSize();
-    const int span_y = Map_ViewPixelYSize();
+    // The view around the camera of the three-dimensional battlefield isn't even, but its middle is always complete.
+    const bool scene = ui_canvas::Scene();
+    const int span_x = Map_ViewPixelXSize() / (scene ? 2 : 1);
+    const int span_y = Map_ViewPixelYSize() / (scene ? 2 : 1);
     const int width = wrapped_product(map_width(), 24);
     const int height = wrapped_product(map_height(), 24);
     Mouse_Hide();
@@ -1610,7 +1624,8 @@ void IGI_ScreenShot(int full_map) {
                 const bool last_row = remainder_y && row == rows - 1;
                 const int x = column * span_x;
                 const int y = row * span_y;
-                Map_JumpScroll(x, y);
+                if (scene) Map_CentreOn(x + span_x / 2, y + span_y / 2);
+                else Map_JumpScroll(x, y);
                 const int source_x = x - view_pixel_origin.x;
                 const int source_y = 32 + y - view_pixel_origin.y;
                 for (int frame = 0; frame < 5; ++frame) IGI_UpdateDisplay();
@@ -2493,9 +2508,8 @@ void IGI_ZHandlerAPMINI(int event) {
             }
         } else if (operation == 4) {
             if (dragging) {
-                const int x = (static_cast<std::uint16_t>(IGI_GetMinimapTileX(::dk::igi_input.mouse_x)) - 9) * 24;
-                const int y = (static_cast<std::uint16_t>(IGI_GetMMX(::dk::igi_input.mouse_y)) - 9) * 24;
-                if (x != ::dk::view_pixel_origin.x || y != ::dk::view_pixel_origin.y) Map_ScrollTo(x, y);
+                Map_CentreOn(static_cast<std::uint16_t>(IGI_GetMinimapTileX(::dk::igi_input.mouse_x)) * 24,
+                             static_cast<std::uint16_t>(IGI_GetMMX(::dk::igi_input.mouse_y)) * 24, false);
                 constrain_minimap_frame();
             } else if (mouse_moved_from_origin(3)) dragging = 1;
         }
@@ -2682,11 +2696,14 @@ void IGI_ZHandlerAPGAME(int event) {
                 if (dragging) {
                     const auto left = ::dk::igi_selection_anchor_x;
                     const auto top = ::dk::igi_selection_anchor_y;
-                    const auto right = static_cast<std::uint16_t>(IGI_ScreenToMapHorizontal(::dk::igi_input.mouse_x));
-                    const auto bottom = static_cast<std::uint16_t>(IGI_ScreenToMapX(::dk::igi_input.mouse_y));
                     auto* unit = first_selected_unit();
-                    IGI_GroupSelectUnitsInPixelRect(left, top, right, bottom,
-                                                    (click_modifiers() & 8) && unit ? unit->type : nullptr);
+                    auto* type = (click_modifiers() & 8) && unit ? unit->type : nullptr;
+                    if (ui_canvas::Scene()) {
+                        select_units_on_screen(ui_canvas::ScreenPoint(left, top), {::dk::igi_input.mouse_x, ::dk::igi_input.mouse_y}, type);
+                    } else {
+                        const auto [right, bottom] = IGI_ScreenToMap(::dk::igi_input.mouse_x, ::dk::igi_input.mouse_y);
+                        IGI_GroupSelectUnitsInPixelRect(left, top, right, bottom, type);
+                    }
                     Mouse_Show();
                 } else IGI_ProcessMainViewLeftClick();
                 operation = 0;
@@ -2986,7 +3003,7 @@ void IGI_ZHandlerBULIST(int event) {
 namespace {
 
 void keyboard_center_on(int x, int y, bool recheck_bottom = false) {
-    Map_JumpScroll(wrapped_product(wrapped_difference(x, 9), 24), wrapped_product(wrapped_difference(y, 9), 24));
+    Map_CentreOn(x * 24, y * 24);
     constrain_minimap_frame(recheck_bottom);
 }
 
@@ -3106,8 +3123,9 @@ void keyboard_jump_to_blip() {
     int x{}, y{};
     if (Blip_GetLastBlipXY(&x, &y) && (last_x != x || last_y != y)) {
         if (saved_x == -1 && saved_y == -1) {
-            saved_x = ::dk::view_pixel_origin.x;
-            saved_y = ::dk::view_pixel_origin.y;
+            const auto place = Map_ScrollPlace();
+            saved_x = place.x;
+            saved_y = place.y;
             since = Timer_get_ms();
         }
         last_x = x;
@@ -3325,8 +3343,9 @@ void IGI_ProcessKeyboardEvents() {
     case 0x21: set_action(2); break;
     case 0x23:
         if (click_modifiers() & 4) {
-            ::dk::igi_quick_bookmark_x = ::dk::view_pixel_origin.x;
-            ::dk::igi_quick_bookmark_y = ::dk::view_pixel_origin.y;
+            const auto place = Map_ScrollPlace();
+            ::dk::igi_quick_bookmark_x = place.x;
+            ::dk::igi_quick_bookmark_y = place.y;
         }
         Map_JumpScroll(::dk::igi_quick_bookmark_x, ::dk::igi_quick_bookmark_y);
         constrain_minimap_frame(true);
@@ -3374,6 +3393,7 @@ void IGI_ProcessKeyboardEvents() {
             }
         }
         break;
+    case 0x3E: Textfile_SaveView3D(Video_ToggleView3D()); break;
     case 0x47: case 0x48: case 0x49: case 0x4B: case 0x4C: case 0x4D: case 0x4F: case 0x50: case 0x51:
         IGI_DoKeypadOperations();
         break;
@@ -3414,10 +3434,10 @@ void IGI_ProcessOneEvent(const INPUT_EVENT* event) {
         unit = IGI_GetUnitAtMapXY(tile_x * 24, tile_y * 24);
         building = IGI_GetBuildingAtMapXY(tile_x * 24, tile_y * 24);
     } else if (zone == 0x25) {
-        const auto x = static_cast<std::uint16_t>(IGI_ScreenToMapHorizontal(::dk::igi_input.event_x));
-        const auto y = static_cast<std::uint16_t>(IGI_ScreenToMapX(::dk::igi_input.event_y));
-        unit = IGI_GetUnitAtMapXY(x, y);
-        building = IGI_GetBuildingAtMapXY(x, y);
+        const auto place = IGI_ScreenToMap(::dk::igi_input.event_x, ::dk::igi_input.event_y);
+        const auto x = static_cast<std::uint16_t>(place.x), y = static_cast<std::uint16_t>(place.y);
+        unit = IGI_GetUnitAtScreenXY(::dk::igi_input.event_x, ::dk::igi_input.event_y);
+        building = IGI_GetBuildingAtScreenXY(::dk::igi_input.event_x, ::dk::igi_input.event_y);
         const auto to_tile = [](std::uint16_t coordinate, int extent) {
             return static_cast<std::uint16_t>((std::max)(1, (std::min)((coordinate + 12) / 24, extent - 1)));
         };
@@ -3444,16 +3464,12 @@ int last_pad_recall = -1;
 std::uint32_t last_pad_recall_ms{};
 
 std::vector<UNIT*> PadUnits(bool visible, bool turrets) {
-    const auto [left, top] = view_pixel_origin;
-    const int right = left + Map_ViewPixelXSize();
-    const int bottom = top + Map_ViewPixelYSize();
     std::vector<UNIT*> units;
     ITERATOR iterator{};
     Iterate_UnitInit(&iterator, view_team(), 0, 6);
     while (auto* unit = Iterate_UnitNext(&iterator)) {
         if (BuildId_Valid(&unit->service_building) != turrets) continue;
-        if (visible && (unit->pixel_x < left || unit->pixel_x >= right ||
-                        unit->pixel_y < top || unit->pixel_y >= bottom)) continue;
+        if (visible && !IGI_InView(unit->pixel_x, unit->pixel_y)) continue;
         units.push_back(unit);
     }
     return units;
@@ -3479,8 +3495,9 @@ void PadUnitSelection(PadAction action) {
         unsigned buttons{};
         Mouse_Current(&mx, &my, &buttons);
         const auto& viewport = igi_zones()[0x25];
-        const int x = IGI_ScreenToMapHorizontal(std::clamp<int>(mx, viewport.left, viewport.right));
-        const int y = IGI_ScreenToMapX(std::clamp<int>(my, viewport.top, viewport.bottom));
+        const auto place = IGI_ScreenToMap(std::clamp<int>(mx, viewport.left, viewport.right),
+                                           std::clamp<int>(my, viewport.top, viewport.bottom));
+        const int x = place.x, y = place.y;
         const auto nearest = std::ranges::min_element(units, {}, [=](const UNIT* unit) {
             const auto dx = static_cast<std::int64_t>(unit->pixel_x) - x;
             const auto dy = static_cast<std::int64_t>(unit->pixel_y) - y;

@@ -10,9 +10,8 @@ void IGI_VertBar(int x, int y, int width, int height, int value, int maximum, in
 void IGI_HorizBar(int x, int y, int width, int height, int value, int maximum, int limit, int color, const GRAPH_CLIP_RECT* clip);
 void IGI_PlaceGraphic(int index, int x, int y);
 void IGI_DisplaySubTitle(int y, const char* title);
-int IGI_ScreenToMapX(int y);
 // Recovered internal entries, used by event processing.
-int IGI_ScreenToMapHorizontal(int x);
+PATH_POINT IGI_ScreenToMap(int x, int y);
 int IGI_GetMinimapTileX(int coordinate);
 void IGI_ApproachResourceValue(int target, int* displayed);
 int IGI_MapToScreenX(int x);
@@ -20,6 +19,10 @@ int IGI_MapToScreenY(int y);
 void IGI_ScrToMapTile(int x, int y, std::uint16_t* tile_x, std::uint16_t* tile_y);
 UNIT* IGI_GetUnitAtMapXY(int x, int y);
 BUILDING* IGI_GetBuildingAtMapXY(int x, int y);
+// What the pointer is on: in three dimensions the pictures stand up from their place on the map.
+UNIT* IGI_GetUnitAtScreenXY(int x, int y);
+BUILDING* IGI_GetBuildingAtScreenXY(int x, int y);
+bool IGI_InView(int map_x, int map_y); // In map pixels.
 int IGI_UnitOnScreen(const UNIT* unit);
 void IGI_CentredText(const char* string, int x, int y, int font, const GRAPH_CLIP_RECT* clip);
 int IGI_GetStandardDisplayOffset(int index);

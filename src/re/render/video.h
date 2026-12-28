@@ -41,6 +41,7 @@ void Video_SetMouseCursor(int x, int y);
 bool Video_ReleaseMouse();
 bool Video_UsesFullscreenMovieMode() noexcept;
 void Video_ToggleFullscreen();
+bool Video_ToggleView3D(); // The battlefield in three dimensions, or as it was. Returns the new choice.
 void Video_ServicePendingPresent();
 
 // Pumps SDL2 events on the main thread. Returns false when quit was requested.

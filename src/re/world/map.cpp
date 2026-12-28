@@ -8,6 +8,7 @@
 #include "render/display.h"
 #include "core/error.h"
 #include "render/hd_battle.h"
+#include "render/view3d.h"
 #include "render/graph.h"
 #include "core/tlog.h"
 
@@ -217,13 +218,7 @@ std::int32_t view_coordinate(std::uint32_t pixel, std::int32_t origin,
                                       static_cast<std::uint32_t>(scaled / dimension));
 }
 
-void scroll(std::int32_t x, std::int32_t y, std::uint32_t view_w, std::uint32_t view_h, bool redraw) {
-    const auto limit = [](int size, std::uint32_t view, int requested) {
-        const auto max = std::max<std::int64_t>(0, static_cast<std::int64_t>(size) * 24 - view);
-        return static_cast<int>(std::clamp<std::int64_t>(requested, 0, max));
-    };
-    const auto pixel_x = limit(map_width(), view_w, x);
-    const auto pixel_y = limit(map_height(), view_h, y);
+void place_view(int pixel_x, int pixel_y, bool redraw) {
     view_pixel_x() = pixel_x;
     view_pixel_y() = pixel_y;
     view_x() = pixel_x / 24;
@@ -231,6 +226,19 @@ void scroll(std::int32_t x, std::int32_t y, std::uint32_t view_w, std::uint32_t 
     view_y() = pixel_y / 24;
     if (redraw) view_redraw() = 1;
     view_y_offset() = static_cast<std::uint32_t>(pixel_y % 24);
+}
+
+void scroll(std::int32_t x, std::int32_t y, std::uint32_t view_w, std::uint32_t view_h, bool redraw) {
+    if (view3d::Active()) {
+        view3d::ScrollTo(x, y);
+        place_view(x, y, redraw);
+        return;
+    }
+    const auto limit = [](int size, std::uint32_t view, int requested) {
+        const auto max = std::max<std::int64_t>(0, static_cast<std::int64_t>(size) * 24 - view);
+        return static_cast<int>(std::clamp<std::int64_t>(requested, 0, max));
+    };
+    place_view(limit(map_width(), view_w, x), limit(map_height(), view_h, y), redraw);
 }
 
 } // namespace
@@ -306,6 +314,12 @@ std::int32_t Map_ViewTileYSize() {
 }
 
 void Map_SetViewportSize(int view_w, int view_h) {
+    // The same place stays in the middle when the camera changes.
+    static bool was_scene = false;
+    const bool scene = view3d::Active(), changed = scene != was_scene;
+    const auto centre = was_scene ? view3d::Centre()
+        : view3d::Point{view_pixel_x() + viewport_pixel_w / 2.0, view_pixel_y() + viewport_pixel_h / 2.0};
+    was_scene = scene;
     viewport_pixel_w = std::max(448, view_w);
     viewport_pixel_h = std::max(448, view_h);
     cache_cols = (viewport_pixel_w + 23) / 24 + 1;
@@ -326,7 +340,11 @@ void Map_SetViewportSize(int view_w, int view_h) {
     view_ready() = 0;
     view_redraw() = 1;
     if (animation_enabled()) start_animations();
-    if (map_width() > 0 && map_height() > 0) Map_ScrollTo(view_pixel_x(), view_pixel_y());
+    if (map_width() <= 0 || map_height() <= 0) return;
+    const int middle_x = static_cast<int>(std::lround(centre.x)), middle_y = static_cast<int>(std::lround(centre.y));
+    if (scene) Map_CentreOn(middle_x, middle_y);
+    else if (changed) Map_ScrollTo(middle_x - viewport_pixel_w / 2, middle_y - viewport_pixel_h / 2);
+    else Map_ScrollTo(view_pixel_x(), view_pixel_y());
 }
 
 int Map_ViewPixelXSize() noexcept { return viewport_pixel_w; }
@@ -338,6 +356,7 @@ std::int32_t Map_OnScreen(std::int32_t x, std::int32_t y) {
 }
 
 std::int32_t Map_GetMap(const char* filename) {
+    view3d::TerrainChanged();
     void* allocation = nullptr;
     bool recompute_shades = true;
     if (mapsetup_state()[0]) {
@@ -520,6 +539,11 @@ void Map_ScrollToZoom(std::int32_t x, std::int32_t y, std::int32_t zoom) {
 }
 
 void Map_ScrollBy(std::int32_t x, std::int32_t y) {
+    if (view3d::Active()) {
+        view3d::ScrollBy(x, y);
+        place_view(x, y, false);
+        return;
+    }
     scroll(std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(view_pixel_x()) + x),
            std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(view_pixel_y()) + y),
            viewport_pixel_w, viewport_pixel_h, false);
@@ -527,6 +551,22 @@ void Map_ScrollBy(std::int32_t x, std::int32_t y) {
 
 void Map_JumpScroll(std::int32_t x, std::int32_t y) {
     scroll(x, y, viewport_pixel_w, viewport_pixel_h, true);
+}
+
+void Map_CentreOn(std::int32_t x, std::int32_t y, bool redraw) {
+    if (view3d::Active()) {
+        view3d::CentreOn(x, y);
+        place_view(x, y, redraw);
+        return;
+    }
+    constexpr int middle = 9 * 24;
+    scroll(x - middle, y - middle, viewport_pixel_w, viewport_pixel_h, redraw);
+}
+
+PATH_POINT Map_ScrollPlace() noexcept {
+    if (!view3d::Active()) return ::dk::view_pixel_origin;
+    const auto corner = view3d::Corner();
+    return {static_cast<int>(std::lround(corner.x)), static_cast<int>(std::lround(corner.y))};
 }
 
 std::int32_t Map_ReadyToDraw() {

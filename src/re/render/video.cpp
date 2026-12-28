@@ -1,6 +1,7 @@
 #include "render/video.h"
 #include "render/hd_battle.h"
 #include "render/ui_canvas.h"
+#include "render/view3d.h"
 #include "render/backbuf.h"
 #include "render/video_display.h"
 #ifdef DARKREIGN_PORTMASTER
@@ -131,6 +132,7 @@ struct SdlState {
     int canvas_width = 0; // Zero while frames are shown directly.
     int canvas_height = 0;
     ui_canvas::MapScale canvas_map_scale;
+    bool canvas_view_3d{};
     int editor_zoom = 0; // See Video_SetEditorZoom.
     bool canvas_smooth = false;
     bool full_color = false; // The canvas also holds colours outside the palette.
@@ -659,6 +661,24 @@ void leave_movie_picture_locked() {
     g_sdl.movie_since = SDL_GetTicks64();
 }
 
+void queue_gameplay_resize();
+
+// The battlefield in three dimensions shows through the interface.
+void show_scene_locked() {
+    const bool shown = g_sdl.canvas_width && ui_canvas::Scene();
+    const int level = brightness() > 0 ? static_cast<int>(brightness()) : 5;
+    const auto area = shown ? ui_canvas::MapArea() : ui_canvas::Area{};
+    const auto& whole = g_sdl.viewport; // Not the canvas's size while the window is being resized.
+    const auto across = [&](int x) { return shown ? MulDiv(x, whole.w, g_sdl.canvas_width) : 0; };
+    const auto down = [&](int y) { return shown ? MulDiv(y, whole.h, g_sdl.canvas_height) : 0; };
+    g_sdl.presenter.SetScene(shown, {whole.x + across(area.x), whole.y + down(area.y), across(area.width), down(area.height)},
+                             static_cast<float>(level) / 5);
+    if (shown && g_sdl.presenter.SceneFailed()) {
+        view3d::GiveUp();
+        queue_gameplay_resize();
+    }
+}
+
 bool present_locked(bool pace_flip, std::string* error = nullptr) {
     const bool indexed = use_gpu_indexed_locked();
     if (!g_sdl.presenter.HasFrame() ||
@@ -676,6 +696,7 @@ bool present_locked(bool pace_flip, std::string* error = nullptr) {
     }
     auto* detail = error;
     if (!detail && !g_sdl.first_frame_presented) detail = &g_sdl.startup_present_error;
+    show_scene_locked();
     const bool drawn = indexed
         ? g_sdl.presenter.DrawIndexed(g_sdl.canvas_width ? g_sdl.canvas_front.data() : g_sdl.primary_buffer.data(), g_sdl.palette_argb.data(),
                                       g_sdl.palette_dirty, g_sdl.viewport, g_sdl.drawable_height, detail)
@@ -731,6 +752,7 @@ DisplaySettings current_display_settings() {
     result.scale = g_sdl.display_scale;
     result.ui_scale = g_sdl.ui_scale;
     result.filter = g_sdl.scaling_filter;
+    result.view_3d = view3d::Wanted();
     return result;
 }
 
@@ -774,6 +796,7 @@ bool gameplay_frame_stale(int w, int h, int drawable_w, int drawable_h) {
     if (w != g_sdl.frame_width || h != g_sdl.frame_height) return true;
     return g_sdl.canvas_width && (g_sdl.canvas_width != drawable_w || g_sdl.canvas_height != drawable_h ||
                                   g_sdl.canvas_map_scale != map_scale() ||
+                                  g_sdl.canvas_view_3d != view3d::Wanted() ||
                                   g_sdl.canvas_smooth != (g_sdl.scaling_filter != ScalingFilter::Off));
 }
 
@@ -926,8 +949,8 @@ void convert_primary_to_rgba_locked() {
             const auto color = g_sdl.colors_front[i];
             if (!color) continue;
             g_sdl.rgba_buffer[i] = level == 5 ? color
-                : Video_PackPaletteEntry(static_cast<std::uint8_t>(color >> 16), static_cast<std::uint8_t>(color >> 8),
-                                         static_cast<std::uint8_t>(color), level);
+                : (Video_PackPaletteEntry(static_cast<std::uint8_t>(color >> 16), static_cast<std::uint8_t>(color >> 8),
+                                          static_cast<std::uint8_t>(color), level) & 0xFFFFFFU) | (color & 0xFF000000U);
         }
     } else if (g_sdl.offscreen_depth == 8) {
         Video_ConvertIndexedToArgb(g_sdl.rgba_buffer.data(), g_sdl.primary_buffer.data(),
@@ -1396,6 +1419,7 @@ int flip_pages_locked() {
     g_sdl.primary_buffer.swap(g_sdl.back_buffer);
     g_sdl.canvas_front.swap(g_sdl.canvas_back);
     g_sdl.colors_front.swap(g_sdl.colors_back);
+    view3d::Commit();
     convert_primary_to_rgba_locked();
     leave_movie_picture_locked();
     present_locked(true);
@@ -1581,6 +1605,7 @@ bool ApplyDisplaySettings(DisplaySettings settings) {
         const auto actual = current_display_settings();
         g_sdl.preferred_scale = FitScale(settings.scale, actual.resolution);
         g_sdl.ui_scale = settings.ui_scale;
+        view3d::SetWanted(settings.view_3d);
     } else {
         SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Could not apply display settings: %s",
                     error.empty() ? SDL_GetError() : error.c_str());
@@ -1612,6 +1637,13 @@ void Video_ToggleFullscreen() {
         next.resolution = {desktop.w, desktop.h};
     }
     sdl_video::ApplyDisplaySettings(next);
+}
+
+bool Video_ToggleView3D() {
+    std::lock_guard<std::mutex> lock(g_sdl.mutex);
+    view3d::SetWanted(!view3d::Wanted());
+    if (g_sdl.window) queue_gameplay_resize();
+    return view3d::Wanted();
 }
 
 void Video_CursorFraction(double* x, double* y) noexcept {
@@ -1746,6 +1778,15 @@ bool Video_PumpEvents(bool wait_for_focus, void (*on_focus_change)(bool focused)
                 }
 #endif
                 Input_HandleSdlEvent(event);
+            }
+            break;
+        case SDL_MOUSEWHEEL:
+            if (event.wheel.windowID == window_id && !Video_MouseReleased()) {
+                int x{}, y{};
+                unsigned buttons{};
+                Mouse_Current(&x, &y, &buttons);
+                const double steps = event.wheel.preciseY;
+                ui_canvas::Zoom(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -steps : steps, x, y);
             }
             break;
         case SDL_MOUSEBUTTONDOWN:
@@ -2004,6 +2045,7 @@ bool Video_ResizeFrame(int w, int h) {
     g_sdl.canvas_width = canvas_w;
     g_sdl.canvas_height = canvas_h;
     g_sdl.canvas_map_scale = map_scale();
+    g_sdl.canvas_view_3d = view3d::Wanted();
     g_sdl.canvas_smooth = smooth;
     g_sdl.canvas_back.swap(canvas_back);
     g_sdl.canvas_front.swap(canvas_front);

@@ -543,6 +543,7 @@ bool Textfile_LoadDisplaySettings(sdl_video::DisplaySettings& settings) {
     settings.scale = read_int(display_section, "Scale", 0, 0, 4);
     settings.ui_scale = read_int(display_section, "UIScale", 0, 0, sdl_video::max_ui_scale);
     settings.screen = profile_int(display_section, "Screen", 0);
+    settings.view_3d = read_int(display_section, "View3D", 1, 0, 1) != 0;
     char filter_name[16];
     profile_string(display_section, "ScalingFilter", "OFF", filter_name, sizeof filter_name);
     settings.filter = sdl_video::ScalingFilter::Off;
@@ -555,6 +556,11 @@ bool Textfile_LoadDisplaySettings(sdl_video::DisplaySettings& settings) {
     return true;
 }
 
+bool Textfile_SaveView3D(bool view_3d) {
+    char text[0x14];
+    return write_int(display_section, "View3D", view_3d, text);
+}
+
 bool Textfile_SaveDisplaySettings(const sdl_video::DisplaySettings& settings) {
     char text[0x14];
     const bool width = write_int(display_section, "Width", settings.resolution.width, text);
@@ -564,7 +570,8 @@ bool Textfile_SaveDisplaySettings(const sdl_video::DisplaySettings& settings) {
     const bool screen = write_int(display_section, "Screen", settings.screen, text);
     const bool filter = write_string(display_section, "ScalingFilter", sdl_video::ScalingFilterName(settings.filter));
     const bool ui_scale = write_int(display_section, "UIScale", settings.ui_scale, text);
-    return width && height && mode && scale && ui_scale && screen && filter;
+    const bool view_3d = Textfile_SaveView3D(settings.view_3d);
+    return view_3d && width && height && mode && scale && ui_scale && screen && filter;
 }
 
 std::int32_t Textfile_SaveUserSettings() {

@@ -15,6 +15,7 @@ namespace dk::video_gl {
 enum class FrameFormat { Rgba, Indexed8 };
 struct FilterProgram;
 struct PixelFilterPrograms;
+class SceneRenderer;
 
 struct Viewport {
     int x{}, y{}, w{}, h{};
@@ -62,6 +63,10 @@ public:
     bool SetScalingFilter(sdl_video::ScalingFilter filter, std::string& error);
     void ReleaseFrame();
     bool Draw(const std::uint32_t* argb, Viewport viewport, int drawable_height, std::string* error = nullptr);
+    // Shows view3d's scene in `area` from the next frame on, with the parts of the frame that are not
+    // opaque over it. False without a scene, or where it is not available, as on Windows.
+    bool SetScene(bool shown, Viewport area = {}, float brightness = 1);
+    bool SceneFailed() const; // Not on this graphics card.
     bool DrawIndexed(const std::uint8_t* indices, const std::uint32_t* palette_argb, bool palette_dirty,
                      Viewport viewport, int drawable_height, std::string* error);
     // A movie picture is drawn over the finished frame, across the whole
@@ -96,6 +101,11 @@ private:
     bool DrawGlesFrame(Viewport viewport, int drawable_height, FrameFormat format, std::string* error);
     void RestoreTextures();
     GlesFunctions* gles_ = nullptr;
+    SceneRenderer* scene_ = nullptr;
+    bool scene_shown_ = false;
+    Viewport scene_area_{};
+    float scene_brightness_ = 1;
+    unsigned over_program_ = 0;
     unsigned program_ = 0;
     int position_location_ = -1;
     int uv_location_ = -1;

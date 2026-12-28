@@ -57,6 +57,17 @@ int MapFrameHeight() noexcept;
 int MapX(int interface_x) noexcept;
 int MapY(int interface_y) noexcept;
 
+// With the battlefield in three dimensions these take the place of the above. The places on
+// the map are in its own pixels, from its top left corner.
+bool Scene() noexcept;
+struct Area { int x{}, y{}, width{}, height{}; };
+Area MapArea() noexcept; // The battlefield on the canvas.
+PATH_POINT MapPoint(int interface_x, int interface_y);  // The ground under a place on screen.
+PATH_POINT ScreenPoint(int map_x, int map_y);           // The other way round.
+// The sprite standing at a place on screen, counting from the front: where that would be on the flat map.
+bool PickSprite(int interface_x, int interface_y, int index, PATH_POINT& place);
+void Zoom(double steps, int interface_x, int interface_y);
+
 TILE_BITMAP Frame() noexcept;    // The finished picture.
 TILE_BITMAP MapFrame() noexcept; // The battlefield alone.
 
@@ -73,6 +84,15 @@ struct Suspend {
     ~Suspend();
     Suspend(const Suspend&) = delete;
     Suspend& operator=(const Suspend&) = delete;
+};
+
+// Without one, whatever is drawn over a three-dimensional battlefield goes to the ground below it.
+// This keeps it together, upright, with its foot at a place in the battlefield frame.
+struct Anchor {
+    explicit Anchor(PATH_POINT foot) noexcept;
+    ~Anchor();
+    Anchor(const Anchor&) = delete;
+    Anchor& operator=(const Anchor&) = delete;
 };
 
 using Clip = GRAPH_CLIP_RECT;

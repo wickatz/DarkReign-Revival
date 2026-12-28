@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/dk_structs.h"
 #include "platform/dk_platform.h"
 
 namespace dk {
@@ -27,6 +28,9 @@ void Map_ScrollTo(std::int32_t x, std::int32_t y);
 void Map_ScrollToZoom(std::int32_t x, std::int32_t y, std::int32_t zoom);
 void Map_ScrollBy(std::int32_t x, std::int32_t y);
 void Map_JumpScroll(std::int32_t x, std::int32_t y);
+// Shows a place on the map where the original view had its middle.
+void Map_CentreOn(std::int32_t x, std::int32_t y, bool redraw = true);
+PATH_POINT Map_ScrollPlace() noexcept; // For Map_ScrollTo, later.
 std::int32_t Map_ReadyToDraw();
 void Map_DisplayMapView();
 void Map_MouseViewConvert(std::int32_t x, std::int32_t y, std::int32_t* tile_x,

@@ -3,6 +3,7 @@
 #include "core/dk_globals.h"
 #include "render/hd_art.h"
 #include "render/sprite.h"
+#include "render/view3d.h"
 #include "world/tile.h"
 
 #include <algorithm>
@@ -277,7 +278,8 @@ struct Shape {
 };
 
 struct State {
-    int width{}, height{}, scale{};
+    int width{}, height{}, scale{}, ground_scale{};
+    bool scene{}; // view3d shows the pictures.
     std::vector<Pixel> frame, ground, copy;
     int columns{}, rows{};
     std::vector<std::uint8_t> fog;
@@ -288,12 +290,16 @@ struct State {
     std::array<float, 4> cover{};
     std::unordered_map<const std::uint8_t*, Shape> shapes;
     std::size_t shape_bytes{};
+    std::map<std::tuple<const std::uint8_t*, const std::uint8_t*, int>, view3d::Slot> slots;
+    std::uint32_t slot_generation{};
     std::unordered_map<const std::uint8_t*, std::vector<Pixel>> textures;
     std::unordered_map<const std::uint8_t*, std::vector<float>> masks;
     std::unordered_map<const std::uint8_t*, Tint> tints;
     std::map<std::tuple<const std::uint8_t*, int, int, const std::uint8_t*, int>, Icon> icons;
 };
 State state;
+Ground upload;
+unsigned next_version{};
 
 hd_art::Pack& art() {
     static hd_art::Pack pack("battle.hd");
@@ -473,7 +479,7 @@ const std::vector<Pixel>& texture(const std::uint8_t* source) {
     Decoded d{tile_side, tile_side, {source, source + tile_side * tile_side}, std::vector<std::uint8_t>(tile_side * tile_side, 1),
               std::vector<std::uint8_t>(tile_side * tile_side), 0, 0, tile_side, tile_side};
     bool found{};
-    const int side = tile_side * state.scale;
+    const int side = tile_side * state.ground_scale;
     const auto rgb = resize(colors_of(d, 0, found).data(), 3, tile_side * detail, tile_side * detail, side, side);
     out.reserve(static_cast<std::size_t>(side) * side);
     for (std::size_t i = 0; i < rgb.size(); i += 3) out.push_back(pack(rgb[i], rgb[i + 1], rgb[i + 2]));
@@ -487,7 +493,7 @@ const std::vector<float>& weights(const std::uint8_t* source) {
     constexpr int area = tile_side * tile_side;
     std::vector<std::uint8_t> joined;
     for (int i = 0; i < area; ++i) for (int k = 0; k < 4; ++k) joined.push_back(source[k * area + i]);
-    out = resize(joined.data(), 4, tile_side, tile_side, tile_side * state.scale, tile_side * state.scale);
+    out = resize(joined.data(), 4, tile_side, tile_side, tile_side * state.ground_scale, tile_side * state.ground_scale);
     for (std::size_t i = 0; i < out.size(); i += 4) {
         const float total = out[i] + out[i + 1] + out[i + 2] + out[i + 3];
         for (int k = 0; k < 4; ++k) out[i + k] = total > 0 ? out[i + k] / total : 0.25F;
@@ -511,7 +517,7 @@ bool Available() { return !art().Empty(); }
 bool Configure(int width, int height, int scale) {
     Disable();
     if (!Available()) return false;
-    state.scale = scale;
+    state.scale = state.ground_scale = scale;
     state.width = width;
     state.height = height;
     try {
@@ -524,8 +530,25 @@ bool Configure(int width, int height, int scale) {
     return true;
 }
 
-void Disable() { state = {}; }
-bool Active() noexcept { return !state.frame.empty(); }
+bool ConfigureScene(int width, int height, int ground_scale, int sprite_scale) {
+    Disable();
+    if (!Available()) return false;
+    state.scene = true;
+    state.width = width;
+    state.height = height;
+    state.ground_scale = ground_scale;
+    state.scale = sprite_scale;
+    state.fog.assign(static_cast<std::size_t>(width) * height, 0);
+    return true;
+}
+
+void Disable() {
+    state = {};
+    upload = {};
+    upload.version = next_version += 1000;
+}
+bool Active() noexcept { return state.scene || !state.frame.empty(); }
+Ground& GroundForUpload() noexcept { return upload; }
 const std::uint32_t* Pixels() noexcept { return state.frame.data(); }
 
 void Forget() {
@@ -535,6 +558,8 @@ void Forget() {
     state.masks.clear();
     state.tints.clear();
     state.icons.clear();
+    state.slots.clear();
+    if (state.scene) view3d::ForgetPictures();
 }
 
 std::uint32_t Tint::operator()(std::uint32_t color) const {
@@ -557,14 +582,21 @@ bool BeginView(int columns, int rows) {
     if (state.columns == columns && state.rows == rows) return false;
     state.columns = columns;
     state.rows = rows;
-    const int side = tile_side * state.scale;
+    const int side = tile_side * state.ground_scale;
     state.ground.assign(static_cast<std::size_t>(columns) * side * rows * side, 0xFF000000U);
+    upload.changed.clear();
+    upload.pixels = state.ground.data();
+    upload.width = columns * side;
+    upload.height = rows * side;
+    upload.side = side;
+    ++upload.version;
     return true;
 }
 
 void DrawTile(int column, int row, std::uint32_t tile, const std::uint32_t (&shades)[16]) {
     if (!Active() || column >= state.columns || row >= state.rows) return;
-    const int side = tile_side * state.scale, pitch = state.columns * side;
+    const int side = tile_side * state.ground_scale, pitch = state.columns * side;
+    if (state.scene) upload.changed.emplace_back(column, row);
     auto* out = state.ground.data() + static_cast<std::size_t>(row) * side * pitch + static_cast<std::size_t>(column) * side;
     TILE_LAYERS layers;
     Tile_Layers(tile, &layers);
@@ -576,13 +608,13 @@ void DrawTile(int column, int row, std::uint32_t tile, const std::uint32_t (&sha
     std::vector<Tone> tones(side);
     for (int y = 0; y < side; ++y, out += pitch) {
         if (!even) {
-            const float v = std::min((static_cast<float>(y) + 0.5F) / static_cast<float>(8 * state.scale), 2.999F);
+            const float v = std::min((static_cast<float>(y) + 0.5F) / static_cast<float>(8 * state.ground_scale), 2.999F);
             const int section = static_cast<int>(v);
             float points[4];
             for (int i = 0; i < 4; ++i)
                 points[i] = std::lerp(static_cast<float>(shades[section * 4 + i]), static_cast<float>(shades[section * 4 + 4 + i]), v - static_cast<float>(section)) / 256;
             for (int x = 0; x < side; ++x) {
-                const float u = std::min((static_cast<float>(x) + 0.5F) / static_cast<float>(8 * state.scale), 2.999F);
+                const float u = std::min((static_cast<float>(x) + 0.5F) / static_cast<float>(8 * state.ground_scale), 2.999F);
                 const int part = static_cast<int>(u);
                 tones[x] = tone_between(std::lerp(points[part], points[part + 1], u - static_cast<float>(part)));
             }
@@ -603,7 +635,7 @@ void DrawTile(int column, int row, std::uint32_t tile, const std::uint32_t (&sha
 }
 
 void CopyGround(int x, int y, int from_x, int from_y, int width, int height) {
-    if (!Active() || state.ground.empty()) return;
+    if (state.frame.empty() || state.ground.empty()) return;
     y -= top_bar;
     width = std::min(width, state.width - x);
     height = std::min(height, state.height - y);
@@ -615,7 +647,7 @@ void CopyGround(int x, int y, int from_x, int from_y, int width, int height) {
 }
 
 void FinishGround(int x, int y, int width, int height) {
-    if (!Active()) return;
+    if (state.frame.empty()) return;
     // Within a tile the enlarged colours change gradually, but from one tile to
     // the next they would still jump by a whole original pixel. Spread half of
     // each jump over the pixels beside the border.
@@ -647,7 +679,7 @@ void FinishGround(int x, int y, int width, int height) {
 }
 
 void Black(int x, int y, int width, int height) {
-    if (!Active()) return;
+    if (state.frame.empty()) return;
     const int scale = state.scale;
     y -= top_bar;
     each({x * scale, y * scale, (x + width) * scale, (y + height) * scale}, [](Pixel& out, std::size_t) { out = 0xFF000000U; });
@@ -655,12 +687,107 @@ void Black(int x, int y, int width, int height) {
 
 // ------------------------------------------------------------------ sprites
 
+namespace {
+
+const std::uint8_t* source_of(const SPRITE* sprite, int frame, int rotation) { return Sprite_Pixmap(sprite, frame, rotation); }
+
+using Key = std::tuple<const std::uint8_t*, const std::uint8_t*, int>;
+
+view3d::Slot* find_slot(const Key& key) {
+    if (state.slot_generation != view3d::PageGeneration()) {
+        state.slots.clear();
+        state.slot_generation = view3d::PageGeneration();
+    }
+    const auto found = state.slots.find(key);
+    return found == state.slots.end() ? nullptr : &found->second;
+}
+
+view3d::Slot& new_slot(const Key& key, int width, int height, std::vector<Pixel>&& pixels) {
+    const auto slot = view3d::AddPicture(width, height, std::move(pixels));
+    if (slot.page < 0) { // Full. Start afresh; what is drawn before this frame ends may miss.
+        view3d::ForgetPictures();
+        state.slots.clear();
+        state.slot_generation = view3d::PageGeneration();
+    }
+    return state.slots[key] = slot;
+}
+
+// What a light does, for view3d::Paint::Light: half the factor in every channel.
+Pixel light_value(const Tone& tone, unsigned coverage) {
+    const float middle = 110; // The offset has no place in a factor, so make it right for middle tones.
+    const float factor = 1 + (tone.gain + tone.offset / middle - 1) * static_cast<float>(coverage) / 256;
+    return static_cast<Pixel>(std::clamp(factor * 127.5F + 0.5F, 0.0F, 255.0F)) * 0x01010101U;
+}
+
+// Darkening the ground with a table is the same as covering it with one colour.
+Pixel shadow_color(const Tint& tint) {
+    const auto dark = unpack(tint(0xFF000000U)), light = unpack(tint(0xFFFFFFFFU));
+    const float keep = std::clamp((light.r + light.g + light.b - dark.r - dark.g - dark.b) / 765, 0.0F, 0.99F), cover = 1 - keep;
+    return (pack(dark.r / cover, dark.g / cover, dark.b / cover) & 0xFFFFFFU) | static_cast<Pixel>(cover * 255) << 24;
+}
+
+void stand_sprite(const Shape& s, const std::uint8_t* source, int encoding, int x, int y, const std::uint8_t* colors, int effect) {
+    const auto paint = encoding == light ? view3d::Paint::Light : view3d::Paint::Picture;
+    // Most pictures don't depend on the team.
+    const bool colored = encoding != light && (effect == 1 || effect == 2 || !s.team.empty());
+    const Key key{source, colored ? colors : nullptr, effect};
+    auto* slot = find_slot(key);
+    if (!slot) {
+        std::vector<Pixel> out(s.color.size());
+        const auto coverage = [&](std::size_t i) { return (s.color[i] >> 24) + (s.color[i] >> 31); };
+        if (encoding == light) {
+            for (std::size_t i = 0; i < out.size(); ++i)
+                out[i] = s.level[i] && s.level[i] < shade_levels ? light_value(state.tones[s.level[i]], coverage(i)) : light_value({}, 0);
+        } else if (effect == 2) {
+            const auto shade = shadow_color(FindTint(colors));
+            for (std::size_t i = 0; i < out.size(); ++i) out[i] = (shade & 0xFFFFFFU) | ((shade >> 24) * coverage(i) >> 8) << 24;
+        } else {
+            const auto ramp = s.team.empty() ? Ramp{} : team_ramp(colors);
+            const auto* tint = effect == 1 ? &FindTint(colors) : nullptr;
+            const auto stipple = palette_color(rgb555_palette_indices[0x3DEF]);
+            const auto strength = effect >= 3 && effect <= 6
+                ? static_cast<unsigned>((1 - state.cover[(effect < 5 ? 0 : 2) + (effect & 1 ? 0 : 1)]) * 256) : 256U;
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                auto color = tint ? (*tint)(s.color[i]) : s.team.empty() ? s.color[i] : in_team_colors(s.color[i], s.team[i], ramp);
+                if (effect == 8) color = mix(color, stipple, 128);
+                out[i] = (color & 0xFFFFFFU) | std::min(255U, coverage(i) * strength >> 8) << 24;
+            }
+        }
+        slot = &new_slot(key, s.width, s.height, std::move(out));
+    }
+    const double scale = state.scale;
+    view3d::Draw(paint, *slot, x + s.left / scale, y + s.top / scale, s.width / scale, s.height / scale);
+}
+
+void lay_ripple(const std::uint8_t* map, int x, int y, int side, int stride) {
+    const Key key{map, nullptr, -1 - side};
+    auto* slot = find_slot(key);
+    if (!slot) {
+        std::vector<Pixel> out(static_cast<std::size_t>(side) * side);
+        for (int row = 0; row < side; ++row) {
+            for (int column = 0; column < side; ++column) {
+                const auto* at = map + (static_cast<std::size_t>(row) * side + std::min(column, (side & ~1) - 1)) * 4;
+                const int offset = at[0] | at[1] << 8;
+                const auto shift = [](int value) { return static_cast<Pixel>(std::clamp(static_cast<int>(static_cast<float>(value) * view3d::ripple_step) + 128, 0, 255)); };
+                const auto light = light_value(tone_between(at[2]), 256) & 255U;
+                out[static_cast<std::size_t>(row) * side + column] = 0xFF000000U | shift(offset % stride - column) << 16 | shift(offset / stride - row) << 8 | light;
+            }
+        }
+        slot = &new_slot(key, side, side, std::move(out));
+    }
+    view3d::Lie();
+    view3d::Draw(view3d::Paint::Ripple, *slot, x, y, side, side);
+}
+
+} // namespace
+
 void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const std::uint8_t* colors, int effect) {
     const int encoding = Sprite_Caps(sprite);
     if (!Active() || effect == 7 || (encoding == shadow && effect != 2) || (encoding == light && effect != 9) ||
         (encoding == pixels && effect > 8)) return;
     const auto& s = shape(sprite, frame, rotation);
     if (s.color.empty()) return;
+    if (state.scene) { stand_sprite(s, source_of(sprite, frame, rotation), encoding, x, y, colors, effect); return; }
     const int left = x * state.scale + s.left, top = (y - top_bar) * state.scale + s.top;
     const Area place{left, top, left + s.width, top + s.height};
     const auto coverage = [&](std::size_t i) { return (s.color[i] >> 24) + (s.color[i] >> 31); };
@@ -756,6 +883,7 @@ const Icon* FindIcon(const std::uint8_t* source, int source_width, int source_he
 
 void Distort(const std::uint8_t* map, int x, int y, int side, int stride) {
     if (!Active()) return;
+    if (state.scene) { refresh_palette(); lay_ripple(map, x, y, side, stride); return; }
     const int scale = state.scale, width = state.width * scale, height = state.height * scale, span = side * scale;
     const int left = x * scale, top = (y - top_bar) * scale;
     state.copy.resize(static_cast<std::size_t>(span) * span);
@@ -792,6 +920,26 @@ void Distort(const std::uint8_t* map, int x, int y, int side, int stride) {
 void Swirl(const std::uint8_t* texture, int x, int y, int left, int top, int right, int bottom,
            std::uint32_t u, std::uint32_t v, std::uint32_t du, std::uint32_t dv) {
     if (!Active()) return;
+    if (state.scene) {
+        refresh_palette();
+        const Key key{texture, nullptr, -1};
+        auto* slot = find_slot(key);
+        if (!slot) {
+            std::vector<Pixel> out(256 * 256);
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                const auto column = i % 256, row = i / 256; // Nothing may show past the edge.
+                const bool rim = !column || !row || column == 255 || row == 255;
+                out[i] = rim ? light_value({}, 0) : light_value(tone_between(texture[i]), 256);
+            }
+            slot = &new_slot(key, 256, 256, std::move(out));
+        }
+        const double across = right - left, down = bottom - top;
+        const auto place = [](double value) { return value / 65536 / 256; };
+        const double u0 = static_cast<std::int32_t>(u), v0 = static_cast<std::int32_t>(v), us = static_cast<std::int32_t>(du), vs = static_cast<std::int32_t>(dv);
+        view3d::DrawTurned(view3d::Paint::Light, *slot, x + left, y + top, across, down,
+                           {{place(u0), place(v0)}, {place(u0 + us * across), place(v0 + vs * across)}, {place(u0 - vs * down), place(v0 + us * down)}});
+        return;
+    }
     const int scale = state.scale, span = (right - left) * scale;
     const auto number = [](std::uint32_t value) { return static_cast<double>(static_cast<std::int32_t>(value)) / 65536; };
     const double step_u = number(du) / scale, step_v = number(dv) / scale;
@@ -851,6 +999,11 @@ void FinishFog() {
             for (const auto* row : rows) sum += row[left] + row[x] + row[right];
             out[x] = static_cast<std::uint8_t>(sum / 9);
         }
+    }
+    if (state.scene) {
+        view3d::SetFog(width, height, soft);
+        std::ranges::fill(state.fog, std::uint8_t{});
+        return;
     }
     std::vector<int> column_of(width * scale), part_of(width * scale);
     const auto split = [scale](int at, int& whole, int& part) {
