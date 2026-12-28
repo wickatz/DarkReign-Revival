@@ -84,6 +84,20 @@ struct Instance {
     float cut{}, burn{};  // See models::State.
 };
 
+// A small soft picture that faces the camera or lies on the ground: part of a cloud, a flame, a spark.
+struct Puff {
+    float x{}, y{}, z{}, size{}, turn{}; // In tiles.
+    float along[3]{};  // Half of a streak. All zero when it is round.
+    int picture{};     // Of effects3d::Sheet.
+    bool flat{};
+    float heat{}, fade{}; // How much it glows, and how much of its edge is gone.
+    float color[4]{};  // Of its smoke, with coverage.
+    float light[3]{};  // Of its glow.
+};
+struct PuffVertex { float x, y, z, u, v, heat, fade, c, s, color[4], light[3]; };
+struct Lamp { float x{}, y{}, z{}, reach{}, color[3]{}; }; // Shines on what is around it.
+constexpr int max_lamps = 8;
+
 struct Scene {
     std::uint64_t serial{}; // Zero while there is nothing to show.
     int width{}, height{};
@@ -101,22 +115,32 @@ struct Scene {
     float eye[3]{};
     std::vector<Instance> instances;
     std::vector<float> poses;
+    std::vector<Puff> puffs;
+    std::vector<PuffVertex> puff_corners; // Four for each, the farthest first.
+    std::vector<Lamp> lamps;
     std::vector<int> expected; // Models that may soon be seen.
 };
 
 // The ground as a grid of heights in tiles, `subdivisions` steps to the tile.
 constexpr int subdivisions = 4;
-struct Terrain { int version{}, columns{}, rows{}; std::vector<float> heights; };
+struct Terrain {
+    int version{}, columns{}, rows{};
+    std::vector<float> heights;
+    struct Area { int left, top, right, bottom; }; // In steps, with both ends.
+    std::vector<Area> changed; // Since the last upload, without a new version.
+};
 
 void BeginScene();  // At the start of the game's drawing.
 void FinishScene(); // Everything on the ground is drawn.
 void Commit();      // Show the finished scene from now on.
 const Scene& Current() noexcept;
-const Terrain& Ground() noexcept;
+Terrain& Ground() noexcept;
 std::vector<Patch>& Patches() noexcept; // Pictures for the pages, until they are uploaded.
 
 // Where the next sprites belong. x, y: their footing, in the pixels of the game's view.
 void Expect(std::vector<int>&& models); // What is on the map, in view or not.
+struct Dent { int x, y, size; }; // A crater, in map pixels.
+void SetDents(std::vector<Dent>&& dents); // All there are.
 void Stand(int x, int y);
 void Lie();
 
@@ -144,6 +168,10 @@ bool ShowsNature(); // Also those of trees and rocks.
 void Place(const Figure& figure);
 void Touch(double left, double top, double width, double height); // The mouse finds it here, for Pick.
 bool Modelled(int map_x, int map_y); // A model with its own shadow stood here a moment ago.
+// Where on the models or the ground a place on the flat map is. attached: it belongs to a model.
+struct Place3 { double x{}, y{}, z{}; };
+Place3 Locate(double map_x, double map_y, bool attached);
+double Lift(double map_x, double map_y); // How high what is there flies, in tiles.
 void SetFog(int width, int height, const std::vector<std::uint8_t>& fog);
 
 // The sprite standing at a place on screen, as the place on the flat map its picture would be.

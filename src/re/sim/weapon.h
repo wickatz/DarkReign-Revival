@@ -55,5 +55,7 @@ int ProjectileId_Valid(PROJECTILE_ID* id);
 PROJECTILE* ProjectileId_Ptr(PROJECTILE_ID* id);
 int ProjectileId_Id(PROJECTILE_ID* id);
 void Save_GetProjectiles();
+// Where the projectile that is drawn as this element flies to. False when there is none.
+bool Projectile_Target(const DISPLAY_ELEMENT* element, double* x, double* y);
 
 } // namespace dk

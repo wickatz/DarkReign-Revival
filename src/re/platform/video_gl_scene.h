@@ -22,7 +22,7 @@ public:
 private:
     bool Prepare();
     bool Resize(int width, int height);
-    void UploadTerrain(const view3d::Terrain& terrain);
+    void UploadTerrain(view3d::Terrain& terrain);
     void UploadGround();
     void UploadPictures();
     void UploadFog(const view3d::Scene& scene);
@@ -30,6 +30,8 @@ private:
     void DrawBatches(const view3d::Scene& scene, bool lying);
     void DrawShadows(const view3d::Scene& scene);
     void DrawModels(const view3d::Scene& scene);
+    void DrawPuffs(const view3d::Scene& scene);
+    void SetLamps(unsigned program, const view3d::Scene& scene);
     struct Shape {
         unsigned vertices{}, indices{};
         int count{}, parts{}, copies{}; // Indices for each of its copies, which take their place from u_parts.
@@ -54,7 +56,9 @@ private:
     struct Program { unsigned id{}; };
     GlesFunctions& api_;
     bool prepared_{}, failed_{};
-    Program ground_, picture_, light_, ripple_, copy_, model_, shadow_;
+    Program ground_, picture_, light_, ripple_, copy_, model_, shadow_, puff_;
+    unsigned sheet_{}, puff_indices_{}, puff_vertices_{};
+    std::size_t puff_room_{};
     Places model_places_, shadow_places_;
     std::unordered_map<int, Shape> shapes_;
     std::unordered_map<int, Crowd> crowds_;

@@ -2,13 +2,17 @@
 
 #include "core/dk_globals.h"
 #include "core/line.h"
+#include "render/effects3d.h"
 #include "render/models.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <iterator>
 #include <numbers>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -35,7 +39,7 @@ struct Standing { float left, top, right, bottom; Point corner; double scale; };
 // How a model was shown last, to move on from there.
 struct Motion { double heading{}; std::vector<float> parts; std::uint64_t serial{}; };
 
-struct Body { double x{}, y{}, lift{}; };
+struct Body { double x{}, y{}, lift{}, z{}, heading{}, radius{}; int model = -1; std::size_t pose{}; };
 
 struct Base { bool set{}; double x{}, y{}, z{}, heading{}; const models::Entry* entry{}; double east[3]{}, south[3]{}, up[3]{}; };
 
@@ -57,6 +61,9 @@ struct State {
     std::uint64_t terrain_key{};
     std::uint32_t frames{};
     Terrain terrain;
+    std::vector<float> plain; // The same without craters.
+    std::vector<Dent> dents;
+    std::unordered_map<int, std::vector<float>> tops; // The highest places of each model, seen from above.
     std::vector<float> levels; // One for each tile corner, smoothed over a wide area.
     Scene building, current;
     bool finished{};
@@ -111,6 +118,30 @@ int altitude(int x, int y) {
     return cell->height_word >> 10U & 31U;
 }
 
+// How deep a crater is, at a distance in halves of its size.
+double depth_of(const Dent& dent, double far) {
+    const double deep = 0.10 + 0.30 * (dent.size - tile) / (3 * tile), rim = (far - 0.98) / 0.2;
+    return (far < 1 ? deep * (far * far - 1) : 0) + 0.22 * deep * std::exp(-rim * rim);
+}
+
+// Puts the craters into the part of the ground given.
+void press(const Terrain::Area& area) {
+    auto& terrain = state.terrain;
+    const int width = terrain.columns * subdivisions + 1;
+    for (int j = area.top; j <= area.bottom; ++j)
+        std::copy_n(state.plain.begin() + static_cast<std::ptrdiff_t>(j) * width + area.left, area.right - area.left + 1,
+                    terrain.heights.begin() + static_cast<std::ptrdiff_t>(j) * width + area.left);
+    for (const auto& dent : state.dents) {
+        const double x = dent.x / tile * subdivisions, y = dent.y / tile * subdivisions, half = dent.size / 2.4 / tile * subdivisions, reach = half * 1.5;
+        for (int j = std::max(area.top, static_cast<int>(std::ceil(y - reach))); j <= std::min<double>(area.bottom, y + reach); ++j)
+            for (int i = std::max(area.left, static_cast<int>(std::ceil(x - reach))); i <= std::min<double>(area.right, x + reach); ++i)
+                if (const double far = std::hypot(i - x, j - y) / half; far < 1.5)
+                    terrain.heights[static_cast<std::size_t>(j) * width + i] += static_cast<float>(depth_of(dent, far));
+    }
+}
+
+Terrain::Area whole_ground() { return {0, 0, state.terrain.columns * subdivisions, state.terrain.rows * subdivisions}; }
+
 void refresh_terrain() {
     const int columns = map_width(), rows = map_height();
     if (columns <= 0 || rows <= 0) return;
@@ -143,6 +174,10 @@ void refresh_terrain() {
             out.heights.push_back(static_cast<float>(height * step / tile));
         }
     }
+    out.changed.clear();
+    state.plain = out.heights;
+    if (!state.dents.empty()) press(whole_ground());
+    effects3d::Clear();
     // The camera follows the land slowly: the average over about 20 tiles, twice.
     std::vector<double> soft(heights.begin(), heights.end());
     constexpr int radius = 10;
@@ -467,6 +502,60 @@ static void light_scene(Scene& scene) {
     scene.eye[2] = static_cast<float>(eye_height() / tile);
 }
 
+// The corners of everything soft, turned to the camera and in order.
+static void place_puffs(Scene& scene) {
+    std::ranges::stable_sort(scene.puffs, {}, [](const Puff& p) { return p.flat ? -1e6F : static_cast<float>(p.y * lean + p.z * rise); });
+    for (const auto& p : scene.puffs) {
+        const double far = std::max(1.0, p.size + std::hypot(p.along[0], p.along[1], p.along[2]) + 0.5);
+        const auto middle = Project(p.x * tile, p.y * tile, p.z * tile);
+        const double room = far * tile * middle.scale;
+        if (middle.x < -room || middle.y < -room || middle.x > state.width + room || middle.y > state.height + room) continue;
+        double c = std::cos(p.turn), s = std::sin(p.turn), wide = p.size, high = p.size;
+        const double right = p.along[0], up = -p.along[1] * rise + p.along[2] * lean; // As the camera sees it.
+        if (const double length = std::hypot(right, up); p.along[0] != 0 || p.along[1] != 0 || p.along[2] != 0) {
+            c = length > 0.001 ? right / length : 1;
+            s = length > 0.001 ? up / length : 0;
+            wide = std::max<double>(length, p.size);
+        }
+        // A little nearer, so that the ground and what burns don't cut it.
+        const double closer = p.flat ? 0 : std::min(0.55, p.size * 0.7);
+        for (const auto& [a, b] : {std::pair{-1, 1}, std::pair{1, 1}, std::pair{-1, -1}, std::pair{1, -1}}) {
+            const double x = a * wide * c - b * high * s, y = a * wide * s + b * high * c;
+            PuffVertex out{};
+            if (p.flat) {
+                out.x = static_cast<float>(p.x + x);
+                out.y = static_cast<float>(p.y - y);
+                out.z = static_cast<float>(Height(out.x * tile, out.y * tile) / tile + 0.1);
+            } else {
+                out.x = static_cast<float>(p.x + x);
+                out.y = static_cast<float>(p.y - y * rise + closer * lean);
+                out.z = static_cast<float>(p.z + y * lean + closer * rise);
+            }
+            constexpr double inset = 1 - 2.0 / 128;
+            out.u = static_cast<float>((p.picture % 4 + a * inset * 0.5 + 0.5) / 4);
+            out.v = static_cast<float>((p.picture / 4 + 0.5 - b * inset * 0.5) / 4);
+            out.heat = p.heat;
+            out.fade = p.fade;
+            out.c = static_cast<float>(c);
+            out.s = static_cast<float>(s);
+            std::copy_n(p.color, 4, out.color);
+            std::copy_n(p.light, 3, out.light);
+            scene.puff_corners.push_back(out);
+        }
+    }
+}
+
+// The strongest of those in view.
+static void choose_lamps(Scene& scene) {
+    std::erase_if(scene.lamps, [](const Lamp& lamp) {
+        const auto spot = Project(lamp.x * tile, lamp.y * tile, lamp.z * tile);
+        const double room = lamp.reach * tile * spot.scale;
+        return spot.x < -room || spot.y < -room || spot.x > state.width + room || spot.y > state.height + room;
+    });
+    std::ranges::stable_sort(scene.lamps, std::greater{}, [](const Lamp& lamp) { return (lamp.color[0] + lamp.color[1] + lamp.color[2]) * lamp.reach; });
+    if (scene.lamps.size() > max_lamps) scene.lamps.resize(max_lamps);
+}
+
 void FinishScene() {
     if (!state.active) return;
     auto& scene = state.building;
@@ -497,7 +586,17 @@ void FinishScene() {
     scene.ripple_scale = static_cast<float>(state.scale * state.zoom);
     scene.models = ShowsModels();
     scene.expected = state.expected;
-    if (scene.models) light_scene(scene);
+    scene.puffs.clear();
+    scene.lamps.clear();
+    scene.puff_corners.clear();
+    if (scene.models) {
+        light_scene(scene);
+        effects3d::Finish(scene, state.seconds);
+        place_puffs(scene);
+        choose_lamps(scene);
+    } else {
+        effects3d::Clear();
+    }
     state.finished = true;
     state.shown = state.standing;
     state.bodies_shown = state.bodies;
@@ -512,10 +611,28 @@ void Commit() {
 }
 
 const Scene& Current() noexcept { return state.current; }
-const Terrain& Ground() noexcept { return state.terrain; }
+Terrain& Ground() noexcept { return state.terrain; }
 std::vector<Patch>& Patches() noexcept { return state.patches; }
 
 void Expect(std::vector<int>&& models) { state.expected = std::move(models); }
+
+void SetDents(std::vector<Dent>&& dents) {
+    const auto key = [](const Dent& dent) { return std::tuple{dent.y, dent.x, dent.size}; };
+    std::ranges::sort(dents, {}, key);
+    std::vector<Dent> different;
+    std::ranges::set_symmetric_difference(dents, state.dents, std::back_inserter(different), {}, key, key);
+    if (different.empty()) return;
+    state.dents = std::move(dents);
+    if (state.plain.empty()) return;
+    const auto whole = whole_ground();
+    for (const auto& dent : different) {
+        const double x = dent.x / tile * subdivisions, y = dent.y / tile * subdivisions, reach = dent.size / 2.4 / tile * subdivisions * 1.5 + 1;
+        const Terrain::Area area{std::clamp(static_cast<int>(x - reach), 0, whole.right), std::clamp(static_cast<int>(y - reach), 0, whole.bottom),
+                                 std::clamp(static_cast<int>(x + reach), 0, whole.right), std::clamp(static_cast<int>(y + reach), 0, whole.bottom)};
+        press(area);
+        state.terrain.changed.push_back(area);
+    }
+}
 
 void Stand(int x, int y) {
     state.lies = false;
@@ -610,6 +727,80 @@ void DrawTurned(Paint paint, const Slot& slot, double left, double top, double w
     add(paint, slot.page, columns * rows * 6);
 }
 
+namespace {
+
+constexpr int top_side = 32;
+
+// The highest place of the model over each square, a little more than its radius in every direction.
+const std::vector<float>& tops_of(const Body& body) {
+    const auto [found, added] = state.tops.try_emplace(body.model);
+    auto& out = found->second;
+    if (!added) return out;
+    out.assign(static_cast<std::size_t>(top_side) * top_side, 0);
+    const auto* mesh = models::Shape(body.model);
+    if (!mesh) return out;
+    const auto* pose = mesh->poses.data() + body.pose * mesh->parts * 12;
+    std::vector<std::array<double, 3>> places;
+    for (const auto& v : mesh->vertices) {
+        const auto* m = pose + static_cast<std::size_t>(v.part) * 12;
+        const auto row = [&](int i) { return static_cast<double>(m[i * 4] * v.x + m[i * 4 + 1] * v.y + m[i * 4 + 2] * v.z + m[i * 4 + 3]); };
+        places.push_back({(row(0) / body.radius + 1) / 2 * top_side, (row(1) / body.radius + 1) / 2 * top_side, row(2)});
+    }
+    for (std::size_t i = 0; i + 2 < mesh->indices.size(); i += 3) {
+        const auto &a = places[mesh->indices[i]], &b = places[mesh->indices[i + 1]], &c = places[mesh->indices[i + 2]];
+        const double area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (std::abs(area) < 1e-6) continue;
+        const auto [left, right] = std::minmax({a[0], b[0], c[0]});
+        const auto [low, high] = std::minmax({a[1], b[1], c[1]});
+        for (int y = std::max(0, static_cast<int>(low - 0.5)); y < top_side && y + 0.5 <= high; ++y)
+            for (int x = std::max(0, static_cast<int>(left - 0.5)); x < top_side && x + 0.5 <= right; ++x) {
+                const double px = x + 0.5, py = y + 0.5;
+                const double v = ((px - a[0]) * (c[1] - a[1]) - (py - a[1]) * (c[0] - a[0])) / area, w = ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) / area;
+                if (v < 0 || w < 0 || v + w > 1) continue;
+                auto& top = out[static_cast<std::size_t>(y) * top_side + x];
+                top = std::max(top, static_cast<float>(a[2] + (b[2] - a[2]) * v + (c[2] - a[2]) * w));
+            }
+    }
+    return out;
+}
+
+} // namespace
+
+double Lift(double map_x, double map_y) {
+    double best = 1.1 * tile, lift = 0;
+    for (const auto& body : state.bodies_shown)
+        if (const double off = std::hypot(body.x - map_x, body.y - map_y); body.lift > 0 && off < best) {
+            best = off;
+            lift = body.lift;
+        }
+    return lift;
+}
+
+Place3 Locate(double map_x, double map_y, bool attached) {
+    constexpr double drawn = 18; // Pixels up the picture for a tile of height.
+    const Body* nearest{};
+    double best = 1e9;
+    for (const auto& body : state.bodies_shown) {
+        if (body.model < 0) continue;
+        const double off = std::hypot(body.x - map_x, body.y - map_y) / (body.radius * tile + 6);
+        if (off < 1 && off < best) { best = off; nearest = &body; }
+    }
+    if (nearest) {
+        const auto& body = *nearest;
+        if (body.lift > 0) return {map_x, map_y, (body.z + 0.12) * tile};
+        const auto& tops = tops_of(body);
+        const double turn = -(body.heading + std::numbers::pi / 2), c = std::cos(turn), s = std::sin(turn);
+        for (double z = *std::ranges::max_element(tops); z > 0.08; z -= 0.05) {
+            const double x = (map_x - body.x) / tile, y = -(map_y + z * drawn - body.y) / tile; // North is up in a model.
+            const int i = static_cast<int>(std::floor(((x * c - y * s) / body.radius + 1) / 2 * top_side)), j = static_cast<int>(std::floor(((x * s + y * c) / body.radius + 1) / 2 * top_side));
+            if (i < 0 || j < 0 || i >= top_side || j >= top_side || tops[static_cast<std::size_t>(j) * top_side + i] < z) continue;
+            return {map_x, map_y + z * drawn, (body.z + z) * tile};
+        }
+    }
+    const double z = attached ? 0.4 : 0.12;
+    return {map_x, map_y + (attached ? z * drawn : 0), Height(map_x, map_y) + z * tile};
+}
+
 bool Modelled(int map_x, int map_y) {
     return std::ranges::any_of(state.bodies_shown, [&](const Body& body) { return std::abs(body.x - map_x) <= 4 && std::abs(body.y - map_y) <= 4; });
 }
@@ -677,7 +868,7 @@ void Place(const Figure& figure) {
             base.up[axis] = -slope / along;
             base.up[2] = 1 / along;
         }
-        state.bodies.push_back({x, y, entry.lift});
+        state.bodies.push_back({x, y, entry.lift, base.z, figure.heading, models::Get(entry.model).radius, entry.role == models::Role::Body ? entry.model : -1, pose});
     }
     const auto spot = Project(base.x * tile, base.y * tile, base.z * tile);
     // What is outside can still throw a shadow into the picture.

@@ -2,13 +2,16 @@
 #include "platform/video_gl_scene.h"
 
 #include "platform/video_gl_filters.h"
+#include "render/effects3d.h"
 #include "render/hd_battle.h"
 #include "render/models.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <set>
 #include <string>
+#include <utility>
 
 namespace dk::video_gl {
 namespace {
@@ -42,6 +45,21 @@ constexpr const char* sunlight =
     "            smooth_shade(at.xy + vec2(-reach, reach), depth) + smooth_shade(at.xy + vec2(reach, reach), depth)) * 0.25;\n"
     "}\n";
 
+// What fires and explosions add to the light.
+constexpr const char* lamplight =
+    "uniform vec4 u_lamps[8];\n"
+    "uniform vec3 u_lamp_colors[8];\n"
+    "uniform float u_lit;\n"
+    "vec3 lamplight(vec3 place, vec3 normal, float round) {\n"
+    "    vec3 sum = vec3(0.0);\n"
+    "    for (int i = 0; i < 8; ++i) {\n"
+    "        vec3 way = u_lamps[i].xyz - place;\n"
+    "        float far = length(way), near = max(0.0, 1.0 - far / u_lamps[i].w);\n"
+    "        sum += u_lamp_colors[i] * (near * near * (round + (1.0 - round) * max(0.0, dot(normal, way) / max(far, 0.05))));\n"
+    "    }\n"
+    "    return sum;\n"
+    "}\n";
+
 constexpr const char* ground_vertex =
     "#version 100\n"
     "attribute vec3 a_position;\n"
@@ -49,8 +67,9 @@ constexpr const char* ground_vertex =
     "uniform mat4 u_light;\n"
     "uniform vec4 u_window;\n"
     "varying vec2 v_at;\n"
-    "varying vec3 v_sun;\n"
+    "varying vec3 v_sun, v_world;\n"
     "void main() {\n"
+    "    v_world = a_position;\n"
     "    v_sun = (u_light * vec4(a_position, 1.0)).xyz;\n"
     "    v_at = a_position.xy - u_window.xy;\n"
     "    gl_Position = u_matrix * vec4(a_position, 1.0);\n"
@@ -64,7 +83,7 @@ constexpr const char* ground_fragment =
     "uniform vec2 u_ring;\n"
     "uniform float u_detail, u_shadows;\n"
     "varying vec2 v_at;\n"
-    "varying vec3 v_sun;\n"
+    "varying vec3 v_sun, v_world;\n"
     "vec3 tile(vec2 at) {\n"
     "    vec2 ring = mod(at + mod(u_window.xy, u_ring), u_ring);\n"
     "    vec2 edge = vec2(0.5 / (24.0 * u_detail));\n"
@@ -83,6 +102,7 @@ constexpr const char* ground_fragment =
     "    c += jump(vec2(border.x, v_at.y), vec2(edge, 0.0), from.x < 0.0 ? 1.0 : -1.0, abs(from.x));\n"
     "    c += jump(vec2(v_at.x, border.y), vec2(0.0, edge), from.y < 0.0 ? 1.0 : -1.0, abs(from.y));\n"
     "    if (u_shadows > 0.0) c *= mix(vec3(0.52, 0.47, 0.44), vec3(1.0), sunlight(v_sun, 0.0012));\n"
+    "    if (u_lit > 0.0) c += (c + 0.04) * lamplight(v_world, vec3(0.0, 0.0, 1.0), 0.35).bgr;\n"
     "    c *= 1.0 - texture2D(u_fog, (v_at + u_window.xy - u_fog_place.xy) / u_fog_place.zw).r;\n"
     "    gl_FragColor = vec4(c, 1.0);\n"
     "}\n";
@@ -155,6 +175,7 @@ constexpr const char* model_fragment =
     "    float rim = pow(1.0 - max(dot(normal, eye), 0.0), 4.0) * sharp;\n"
     "    vec3 metal = mix(vec3(0.35), color * 1.6 + 0.12, surface.b);\n"
     "    vec3 light = color * (sky + vec3(1.28, 1.17, 1.02) * sun) + metal * (shine * sun * 2.2 + rim * 0.35 * sky);\n"
+    "    if (u_lit > 0.0) light += (color + 0.02) * lamplight(v_world, normal, 0.15) * 2.2;\n"
     "    float top = max(light.r, max(light.g, light.b));\n"
     "    if (top > 0.6) light *= (1.0 - 0.4 * exp((0.6 - top) / 0.4)) / top;\n" // Bright colours keep their hue.
     "    if (u_state.y < 50.0) light = mix(light, vec3(0.9, 0.42, 0.06), smoothstep(-0.05, -0.01, over) * (1.0 - abs(normal.z)) * 0.8);\n"
@@ -198,10 +219,51 @@ constexpr const char* picture_fragment =
     "    gl_FragColor = vec4(c.rgb * (1.0 - texture2D(u_fog, v_fog).r), c.a);\n"
     "}\n";
 
+// Smoke and fire. Colour is already multiplied by coverage, so that glowing adds to what is behind.
+constexpr const char* puff_vertex =
+    "#version 100\n"
+    "attribute vec3 a_position, a_light;\n"
+    "attribute vec4 a_look, a_color;\n" // Heat, fade, turn.
+    "attribute vec2 a_uv;\n"
+    "uniform mat4 u_matrix;\n"
+    "uniform vec4 u_fog_place;\n"
+    "varying vec2 v_uv, v_fog;\n"
+    "varying vec4 v_look, v_color;\n"
+    "varying vec3 v_light;\n"
+    "void main() {\n"
+    "    v_uv = a_uv;\n"
+    "    v_look = a_look;\n"
+    "    v_color = a_color;\n"
+    "    v_light = a_light;\n"
+    "    v_fog = (a_position.xy - u_fog_place.xy) / u_fog_place.zw;\n"
+    "    gl_Position = u_matrix * vec4(a_position, 1.0);\n"
+    "}\n";
+
+constexpr const char* puff_fragment =
+    "uniform sampler2D u_sheet, u_fog;\n"
+    "varying vec2 v_uv, v_fog;\n"
+    "varying vec4 v_look, v_color;\n"
+    "varying vec3 v_light;\n"
+    "void main() {\n"
+    "    vec4 t = texture2D(u_sheet, v_uv);\n"
+    "    float body = v_look.y < 0.0 ? t.a : smoothstep(v_look.y, v_look.y + 0.42, t.a);\n"
+    "    if (body < 0.004) discard;\n"
+    "    vec2 n = t.rg * 2.0 - 1.0;\n"
+    "    vec3 normal = vec3(n.x * v_look.z - n.y * v_look.w, n.x * v_look.w + n.y * v_look.z, 0.0);\n"
+    "    normal.z = sqrt(max(0.0, 1.0 - dot(normal.xy, normal.xy)));\n"
+    "    float sun = max(0.0, dot(normal, vec3(-0.582, 0.673, 0.457)));\n"
+    "    float heat = v_look.x * body * (0.45 + 0.95 * t.b);\n"
+    "    vec3 glow = 1.0 - exp(-v_light * heat * heat);\n"
+    "    float cover = body * v_color.a;\n"
+    "    vec3 smoke = sqrt(v_color.rgb * (0.42 + 1.15 * sun));\n"
+    "    vec3 c = (smoke * cover + glow) * (1.0 - texture2D(u_fog, v_fog).r);\n"
+    "    gl_FragColor = vec4(c.bgr, cover);\n"
+    "}\n";
+
 constexpr const char* light_fragment =
     "uniform sampler2D u_picture;\n"
     "varying vec2 v_uv;\n"
-    "void main() { gl_FragColor = vec4(texture2D(u_picture, v_uv).r); }\n";
+    "void main() { gl_FragColor = vec4(texture2D(u_picture, v_uv).rgb, 1.0); }\n";
 
 constexpr const char* ripple_fragment =
     "uniform sampler2D u_picture, u_behind;\n"
@@ -293,14 +355,15 @@ unsigned new_texture(const GlesFunctions& api, GLenum format, int width, int hei
 
 bool SceneRenderer::Prepare() {
     if (prepared_ || failed_) return prepared_;
-    ground_.id = build(api_, ground_vertex, std::string(sunlight) + ground_fragment);
+    ground_.id = build(api_, ground_vertex, std::string(sunlight) + lamplight + ground_fragment);
     picture_.id = build(api_, picture_vertex, picture_fragment);
     light_.id = build(api_, picture_vertex, light_fragment);
     ripple_.id = build(api_, picture_vertex, ripple_fragment);
     copy_.id = build(api_, picture_vertex, copy_fragment);
-    model_.id = build(api_, model_vertex, std::string(sunlight) + model_fragment);
+    model_.id = build(api_, model_vertex, std::string(sunlight) + lamplight + model_fragment);
+    puff_.id = build(api_, puff_vertex, puff_fragment);
     shadow_.id = build(api_, model_vertex, shadow_fragment);
-    failed_ = !model_.id || !shadow_.id || !ground_.id || !picture_.id || !light_.id || !ripple_.id || !copy_.id;
+    failed_ = !model_.id || !puff_.id || !shadow_.id || !ground_.id || !picture_.id || !light_.id || !ripple_.id || !copy_.id;
     if (failed_) return false;
     const auto units = [&](const Program& program, std::initializer_list<const char*> names) {
         api_.glUseProgram(program.id);
@@ -309,6 +372,7 @@ bool SceneRenderer::Prepare() {
     };
     units(ground_, {"u_ground", "u_fog", "u_shadow"});
     units(picture_, {"u_picture", "u_fog"});
+    units(puff_, {"u_sheet", "u_fog"});
     units(light_, {"u_picture"});
     units(ripple_, {"u_picture", "u_behind"});
     units(copy_, {"u_picture"});
@@ -364,30 +428,39 @@ bool SceneRenderer::Resize(int width, int height) {
     return false;
 }
 
-void SceneRenderer::UploadTerrain(const view3d::Terrain& terrain) {
-    if (terrain_version_ == terrain.version) return;
+void SceneRenderer::UploadTerrain(view3d::Terrain& terrain) {
+    const int width = terrain.columns * view3d::subdivisions, height = terrain.rows * view3d::subdivisions;
+    std::vector<float> points;
+    const auto upload = [&](int row, int column) {
+        points.clear();
+        for (int j = 0; j < chunk_points; ++j) {
+            for (int i = 0; i < chunk_points; ++i) {
+                const int x = std::min(column * chunk_side + i, width), y = std::min(row * chunk_side + j, height);
+                points.insert(points.end(), {static_cast<float>(x) / view3d::subdivisions, static_cast<float>(y) / view3d::subdivisions,
+                                             terrain.heights[static_cast<std::size_t>(y) * (width + 1) + x]});
+            }
+        }
+        api_.glBindBuffer(GL_ARRAY_BUFFER, chunks_[static_cast<std::size_t>(row) * chunk_columns_ + column]);
+        api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(points.size() * sizeof(float)), points.data(), GL_STATIC_DRAW);
+    };
+    if (terrain_version_ == terrain.version) {
+        std::set<std::pair<int, int>> touched; // A new crater changes only a few.
+        for (const auto& area : terrain.changed)
+            for (int row = std::max(0, (area.top - 1) / chunk_side); row <= area.bottom / chunk_side && row < chunk_rows_; ++row)
+                for (int column = std::max(0, (area.left - 1) / chunk_side); column <= area.right / chunk_side && column < chunk_columns_; ++column) touched.emplace(row, column);
+        for (const auto& [row, column] : touched) upload(row, column);
+        terrain.changed.clear();
+        return;
+    }
+    terrain.changed.clear();
     terrain_version_ = terrain.version;
     if (!chunks_.empty()) api_.glDeleteBuffers(static_cast<GLsizei>(chunks_.size()), chunks_.data());
     chunk_columns_ = (terrain.columns + chunk - 1) / chunk;
     chunk_rows_ = (terrain.rows + chunk - 1) / chunk;
     chunks_.assign(static_cast<std::size_t>(chunk_columns_) * chunk_rows_, 0);
     api_.glGenBuffers(static_cast<GLsizei>(chunks_.size()), chunks_.data());
-    const int width = terrain.columns * view3d::subdivisions, height = terrain.rows * view3d::subdivisions;
-    std::vector<float> points;
-    for (int row = 0; row < chunk_rows_; ++row) {
-        for (int column = 0; column < chunk_columns_; ++column) {
-            points.clear();
-            for (int j = 0; j < chunk_points; ++j) {
-                for (int i = 0; i < chunk_points; ++i) {
-                    const int x = std::min(column * chunk_side + i, width), y = std::min(row * chunk_side + j, height);
-                    points.insert(points.end(), {static_cast<float>(x) / view3d::subdivisions, static_cast<float>(y) / view3d::subdivisions,
-                                                 terrain.heights[static_cast<std::size_t>(y) * (width + 1) + x]});
-                }
-            }
-            api_.glBindBuffer(GL_ARRAY_BUFFER, chunks_[static_cast<std::size_t>(row) * chunk_columns_ + column]);
-            api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(points.size() * sizeof(float)), points.data(), GL_STATIC_DRAW);
-        }
-    }
+    for (int row = 0; row < chunk_rows_; ++row)
+        for (int column = 0; column < chunk_columns_; ++column) upload(row, column);
 }
 
 void SceneRenderer::UploadGround() {
@@ -461,6 +534,7 @@ void SceneRenderer::DrawGround(const view3d::Scene& scene) {
     api_.glUniform1f(uniform("u_shadows"), shadows ? 1.0F : 0.0F);
     api_.glUniform1f(uniform("u_shadow_side"), static_cast<float>(view3d::shadow_side));
     api_.glUniformMatrix4fv(uniform("u_light"), 1, GL_FALSE, scene.light);
+    SetLamps(id, scene);
     api_.glActiveTexture(GL_TEXTURE2);
     api_.glBindTexture(GL_TEXTURE_2D, shadows ? shadow_map_ : fog_texture_);
     api_.glActiveTexture(GL_TEXTURE1);
@@ -521,7 +595,7 @@ void SceneRenderer::DrawBatches(const view3d::Scene& scene, bool lying) {
                 api_.glActiveTexture(GL_TEXTURE1);
                 api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
             } else if (batch.paint == Paint::Light) {
-                api_.glBlendFunc(GL_DST_COLOR, GL_SRC_ALPHA);
+                api_.glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
             } else {
                 api_.glBlendFunc(GL_ONE, GL_ZERO);
                 const float shift = scene.ripple_scale / view3d::ripple_step;
@@ -719,6 +793,7 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
     api_.glUseProgram(id);
     api_.glUniformMatrix4fv(uniform("u_matrix"), 1, GL_FALSE, scene.matrix);
     api_.glUniformMatrix4fv(uniform("u_light"), 1, GL_FALSE, scene.light);
+    SetLamps(id, scene);
     api_.glUniform4f(uniform("u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
     api_.glUniform3fv(uniform("u_sun"), 1, scene.sun);
     api_.glUniform3fv(uniform("u_eye"), 1, scene.eye);
@@ -759,6 +834,70 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
     api_.glActiveTexture(GL_TEXTURE0);
 }
 
+// The program is in use.
+void SceneRenderer::SetLamps(unsigned program, const view3d::Scene& scene) {
+    float places[view3d::max_lamps * 4]{}, colors[view3d::max_lamps * 3]{};
+    for (std::size_t i = 0; i < view3d::max_lamps; ++i) {
+        places[i * 4 + 3] = 1;
+        if (i >= scene.lamps.size()) continue;
+        const auto& lamp = scene.lamps[i];
+        const float place[]{lamp.x, lamp.y, lamp.z, lamp.reach};
+        std::copy_n(place, 4, places + i * 4);
+        std::copy_n(lamp.color, 3, colors + i * 3);
+    }
+    api_.glUniform1f(api_.glGetUniformLocation(program, "u_lit"), scene.lamps.empty() ? 0.0F : 1.0F);
+    api_.glUniform4fv(api_.glGetUniformLocation(program, "u_lamps"), view3d::max_lamps, places);
+    api_.glUniform3fv(api_.glGetUniformLocation(program, "u_lamp_colors"), view3d::max_lamps, colors);
+}
+
+void SceneRenderer::DrawPuffs(const view3d::Scene& scene) {
+    const auto many = std::min<std::size_t>(scene.puff_corners.size() / 4, 16000);
+    if (!many) return;
+    if (!sheet_) {
+        constexpr int side = effects3d::sheet_side;
+        sheet_ = new_texture(api_, GL_RGBA, side, side);
+        api_.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RGBA, GL_UNSIGNED_BYTE, effects3d::Sheet().data());
+        api_.glGenBuffers(1, &puff_indices_);
+        api_.glGenBuffers(1, &puff_vertices_);
+    }
+    api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, puff_indices_);
+    if (many > puff_room_) {
+        puff_room_ = std::min<std::size_t>(many * 2, 16000);
+        std::vector<std::uint16_t> indices;
+        for (std::size_t i = 0; i < puff_room_ * 4; i += 4)
+            for (const std::size_t corner : {0, 1, 2, 1, 3, 2}) indices.push_back(static_cast<std::uint16_t>(i + corner));
+        api_.glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * 2), indices.data(), GL_STATIC_DRAW);
+    }
+    const auto id = puff_.id;
+    api_.glUseProgram(id);
+    api_.glUniformMatrix4fv(api_.glGetUniformLocation(id, "u_matrix"), 1, GL_FALSE, scene.matrix);
+    api_.glUniform4f(api_.glGetUniformLocation(id, "u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
+    api_.glActiveTexture(GL_TEXTURE1);
+    api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
+    api_.glActiveTexture(GL_TEXTURE0);
+    api_.glBindTexture(GL_TEXTURE_2D, sheet_);
+    api_.glEnable(GL_BLEND);
+    api_.glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    api_.glEnable(GL_DEPTH_TEST);
+    api_.glDepthMask(GL_FALSE);
+    api_.glBindBuffer(GL_ARRAY_BUFFER, puff_vertices_);
+    api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(many * 4 * sizeof(view3d::PuffVertex)), scene.puff_corners.data(), GL_STREAM_DRAW);
+    struct Part { const char* name; int size; std::size_t offset; };
+    constexpr Part parts[]{{"a_position", 3, offsetof(view3d::PuffVertex, x)}, {"a_uv", 2, offsetof(view3d::PuffVertex, u)}, {"a_look", 4, offsetof(view3d::PuffVertex, heat)},
+                           {"a_color", 4, offsetof(view3d::PuffVertex, color)}, {"a_light", 3, offsetof(view3d::PuffVertex, light)}};
+    GLint places[std::size(parts)];
+    for (std::size_t i = 0; i < std::size(parts); ++i) {
+        places[i] = api_.glGetAttribLocation(id, parts[i].name);
+        if (places[i] < 0) continue;
+        api_.glEnableVertexAttribArray(static_cast<GLuint>(places[i]));
+        api_.glVertexAttribPointer(static_cast<GLuint>(places[i]), parts[i].size, GL_FLOAT, GL_FALSE, sizeof(view3d::PuffVertex), reinterpret_cast<const void*>(parts[i].offset));
+    }
+    api_.glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(many * 6), GL_UNSIGNED_SHORT, nullptr);
+    for (const auto place : places) if (place >= 0) api_.glDisableVertexAttribArray(static_cast<GLuint>(place));
+    api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    api_.glDisable(GL_BLEND);
+}
+
 bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable_height, float brightness) {
     if (!scene.serial || !Prepare()) return false;
     api_.glActiveTexture(GL_TEXTURE0);
@@ -785,6 +924,7 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
         DrawGround(scene);
         DrawBatches(scene, true); // What lies on the ground is below everything else.
         if (scene.models) DrawModels(scene);
+        DrawPuffs(scene);
         DrawBatches(scene, false);
         for (const int model : scene.expected) if (!added_ && !wait_) FindShape(model);
         api_.glDisable(GL_DEPTH_TEST);
@@ -823,11 +963,11 @@ void SceneRenderer::ReleaseShapes() {
 }
 
 void SceneRenderer::Release() {
-    for (auto* program : {&ground_, &picture_, &light_, &ripple_, &copy_, &model_, &shadow_}) if (program->id) api_.glDeleteProgram(program->id);
-    for (const auto texture : {color_, behind_, ground_texture_, fog_texture_}) if (texture) api_.glDeleteTextures(1, &texture);
+    for (auto* program : {&ground_, &picture_, &light_, &ripple_, &copy_, &model_, &shadow_, &puff_}) if (program->id) api_.glDeleteProgram(program->id);
+    for (const auto texture : {color_, behind_, ground_texture_, fog_texture_, sheet_}) if (texture) api_.glDeleteTextures(1, &texture);
     if (!pages_.empty()) api_.glDeleteTextures(static_cast<GLsizei>(pages_.size()), pages_.data());
     if (!chunks_.empty()) api_.glDeleteBuffers(static_cast<GLsizei>(chunks_.size()), chunks_.data());
-    for (const auto buffer : {indices_, vertices_}) if (buffer) api_.glDeleteBuffers(1, &buffer);
+    for (const auto buffer : {indices_, vertices_, puff_indices_, puff_vertices_}) if (buffer) api_.glDeleteBuffers(1, &buffer);
     if (target_) {
         api_.glDeleteFramebuffers(1, &target_);
         api_.glDeleteRenderbuffers(1, &depth_);

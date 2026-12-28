@@ -3,12 +3,14 @@
 #include "core/error.h"
 #include "render/phaseeff.h"
 #include "save/save.h"
+#include "sim/weapon.h"
 #include "save/saveget.h"
 #include "render/swave.h"
 
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "render/graph.h"
+#include "render/effects3d.h"
 #include "render/hd_battle.h"
 #include "render/models.h"
 #include "render/view3d.h"
@@ -17,7 +19,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <numbers>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -518,6 +522,18 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
             if (upright && !(low && type == 2)) view3d::Stand(foot.x, foot.y); // Shadows of units are flat.
             else view3d::Lie();
             if (modelled) {
+                if (const auto* effect = effects3d::Find(Sprite_Name(sprite))) {
+                    effects3d::Sighting seen{element, sprite, frame_id, 0, static_cast<double>(world_x), static_cast<double>(world_y), false, false, 0, 0};
+                    if (const int rotations = Sprite_Rotations(sprite); rotations > 1) seen.heading = rotation * 2 * std::numbers::pi / rotations;
+                    seen.attached = element->connected_previous || element->connected_next;
+                    seen.shot = Projectile_Target(element, &seen.to_x, &seen.to_y);
+                    effects3d::Show(*effect, seen);
+                    continue;
+                }
+                if (const int crater = effects3d::Crater(Sprite_Name(sprite))) {
+                    effects3d::DrawCrater(crater, world_x, world_y);
+                    continue;
+                }
                 const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name);
                 if (model && model->nature && !nature) model = nullptr;
                 // It has a real shadow. That of what flies is drawn beside it in 2D.
@@ -559,10 +575,18 @@ void expect_models() {
     static unsigned calls{};
     if (!view3d::ShowsModels() || calls++ % 32 != 0) return;
     std::unordered_set<const SPRITE*> sprites;
+    std::vector<view3d::Dent> dents;
+    std::unordered_map<const SPRITE*, int> craters;
     for (const auto& buckets : display_layers())
         for (unsigned i = 0; i < bucket_count; ++i)
             for (const auto* element = buckets[i]; element; element = element->next)
-                if (element->sprite) sprites.insert(element->sprite);
+                if (element->sprite) {
+                    if (sprites.insert(element->sprite).second)
+                        if (const int size = effects3d::Crater(Sprite_Name(element->sprite))) craters[element->sprite] = size;
+                    if (craters.empty()) continue;
+                    if (const auto crater = craters.find(element->sprite); crater != craters.end()) dents.push_back({element->x, element->y, crater->second});
+                }
+    view3d::SetDents(std::move(dents));
     std::vector<int> expected;
     for (const auto* sprite : sprites) {
         const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name);

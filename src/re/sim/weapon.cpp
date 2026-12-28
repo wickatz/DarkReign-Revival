@@ -934,6 +934,17 @@ void Projectile_Update(PROJECTILE* projectile) {
     display_visibility(p);
 }
 
+bool Projectile_Target(const DISPLAY_ELEMENT* element, double* x, double* y) {
+    for (auto* projectile = projectile_head(); projectile; projectile = projectile->next) {
+        const auto& p = view(projectile);
+        if (p.element != element) continue;
+        *x = p.x;
+        *y = p.y;
+        return true;
+    }
+    return false;
+}
+
 void ProjectileId_Clear(PROJECTILE_ID* id) {
     clear_id(id, true);
 }
