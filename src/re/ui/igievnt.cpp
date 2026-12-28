@@ -3393,7 +3393,7 @@ void IGI_ProcessKeyboardEvents() {
             }
         }
         break;
-    case 0x3E: Textfile_SaveView3D(Video_ToggleView3D()); break;
+    case 0x3E: Textfile_SaveBattleView(Video_NextBattleView()); break;
     case 0x47: case 0x48: case 0x49: case 0x4B: case 0x4C: case 0x4D: case 0x4F: case 0x50: case 0x51:
         IGI_DoKeypadOperations();
         break;

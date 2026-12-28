@@ -15,7 +15,8 @@ It needs glibc 2.38 or newer (Debian 13, Ubuntu 24.04 or later).
 ## Good to know
 
 - Higher-resolution pictures and movies are optional. Players can make them from their own copy with `tools/upscale_*.py`; they go in `dark/upscaled` in the game folder.
-- With the higher-resolution pictures the battlefield is shown in three dimensions. The mouse wheel zooms, F4 switches between 3D and the original flat view, and so does Settings, Display, Battlefield.
+- With the higher-resolution pictures the battlefield is shown in three dimensions. The mouse wheel zooms. F4 goes through the three looks: the original flat view, a 3D map with the original pictures on it, and 3D with models. Settings, Display, Battlefield does the same.
+- Models are optional too. They are in `dark/upscaled/models.hd`, which `tools/pack_models.py` writes; its help tells what it needs. Whatever has no model stays a picture.
 - Saved games are in `save` and settings in `conf`, both in this folder.
 - Maps made in the Construction Kit are saved in the game folder, under `dark/scenario`.
 - The game fills the screen at first. Change that under Settings, Display.

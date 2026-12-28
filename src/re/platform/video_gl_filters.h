@@ -32,7 +32,7 @@ struct FilterProgram {
     X(glGenBuffers) X(glDeleteBuffers) X(glBindBuffer) X(glBufferData) X(glDrawElements) X(glUniform4f) X(glUniformMatrix4fv) \
     X(glGenFramebuffers) X(glDeleteFramebuffers) X(glBindFramebuffer) X(glFramebufferTexture2D) X(glCheckFramebufferStatus) \
     X(glGenRenderbuffers) X(glDeleteRenderbuffers) X(glBindRenderbuffer) X(glRenderbufferStorage) X(glFramebufferRenderbuffer) \
-    X(glCopyTexSubImage2D) X(glDepthFunc) X(glDepthMask)
+    X(glUniform3fv) X(glUniform4fv) X(glGenerateMipmap) X(glClearDepthf) X(glCopyTexSubImage2D) X(glDepthFunc) X(glDepthMask)
 
 struct GlesFunctions {
 #define MEMBER(name) decltype(&::name) name = nullptr;

@@ -132,7 +132,7 @@ struct SdlState {
     int canvas_width = 0; // Zero while frames are shown directly.
     int canvas_height = 0;
     ui_canvas::MapScale canvas_map_scale;
-    bool canvas_view_3d{};
+    sdl_video::BattleView canvas_view{};
     int editor_zoom = 0; // See Video_SetEditorZoom.
     bool canvas_smooth = false;
     bool full_color = false; // The canvas also holds colours outside the palette.
@@ -752,7 +752,7 @@ DisplaySettings current_display_settings() {
     result.scale = g_sdl.display_scale;
     result.ui_scale = g_sdl.ui_scale;
     result.filter = g_sdl.scaling_filter;
-    result.view_3d = view3d::Wanted();
+    result.view = view3d::Look();
     return result;
 }
 
@@ -796,7 +796,7 @@ bool gameplay_frame_stale(int w, int h, int drawable_w, int drawable_h) {
     if (w != g_sdl.frame_width || h != g_sdl.frame_height) return true;
     return g_sdl.canvas_width && (g_sdl.canvas_width != drawable_w || g_sdl.canvas_height != drawable_h ||
                                   g_sdl.canvas_map_scale != map_scale() ||
-                                  g_sdl.canvas_view_3d != view3d::Wanted() ||
+                                  g_sdl.canvas_view != view3d::Look() ||
                                   g_sdl.canvas_smooth != (g_sdl.scaling_filter != ScalingFilter::Off));
 }
 
@@ -1605,7 +1605,7 @@ bool ApplyDisplaySettings(DisplaySettings settings) {
         const auto actual = current_display_settings();
         g_sdl.preferred_scale = FitScale(settings.scale, actual.resolution);
         g_sdl.ui_scale = settings.ui_scale;
-        view3d::SetWanted(settings.view_3d);
+        view3d::SetLook(settings.view);
     } else {
         SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Could not apply display settings: %s",
                     error.empty() ? SDL_GetError() : error.c_str());
@@ -1639,11 +1639,11 @@ void Video_ToggleFullscreen() {
     sdl_video::ApplyDisplaySettings(next);
 }
 
-bool Video_ToggleView3D() {
+int Video_NextBattleView() {
     std::lock_guard<std::mutex> lock(g_sdl.mutex);
-    view3d::SetWanted(!view3d::Wanted());
+    view3d::SetLook(sdl_video::NextBattleView(view3d::Look()));
     if (g_sdl.window) queue_gameplay_resize();
-    return view3d::Wanted();
+    return static_cast<int>(view3d::Look());
 }
 
 void Video_CursorFraction(double* x, double* y) noexcept {
@@ -2045,7 +2045,7 @@ bool Video_ResizeFrame(int w, int h) {
     g_sdl.canvas_width = canvas_w;
     g_sdl.canvas_height = canvas_h;
     g_sdl.canvas_map_scale = map_scale();
-    g_sdl.canvas_view_3d = view3d::Wanted();
+    g_sdl.canvas_view = view3d::Look();
     g_sdl.canvas_smooth = smooth;
     g_sdl.canvas_back.swap(canvas_back);
     g_sdl.canvas_front.swap(canvas_front);

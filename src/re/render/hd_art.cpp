@@ -50,20 +50,24 @@ Pack::Pack(const char* name) {
     }
 }
 
-bool Pack::Load(std::uint64_t fingerprint, Picture& picture) {
+bool Pack::Read(std::uint64_t fingerprint, std::vector<std::uint8_t>& bytes) {
     const auto found = entries_.find(fingerprint);
     if (found == entries_.end()) return false;
     const auto [offset, size] = found->second;
     constexpr std::uint32_t largest = 32U << 20;
     if (!size || size > largest) return false;
-    std::vector<std::uint8_t> bytes(size);
-    if (std::fseek(file_.get(), static_cast<long>(offset), SEEK_SET) != 0 ||
-        std::fread(bytes.data(), size, 1, file_.get()) != 1) return false;
+    bytes.resize(size);
+    return std::fseek(file_.get(), static_cast<long>(offset), SEEK_SET) == 0 && std::fread(bytes.data(), size, 1, file_.get()) == 1;
+}
+
+bool Pack::Load(std::uint64_t fingerprint, Picture& picture) {
+    std::vector<std::uint8_t> bytes;
+    if (!Read(fingerprint, bytes)) return false;
     int width = 0, height = 0, channels = 0;
     const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> decoded(
-        stbi_load_from_memory(bytes.data(), static_cast<int>(size), &width, &height, &channels, 3), stbi_image_free);
+        stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels, 3), stbi_image_free);
     if (!decoded) {
-        entries_.erase(found);
+        entries_.erase(fingerprint);
         return false;
     }
     picture.width = width;

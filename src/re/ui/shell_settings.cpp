@@ -270,7 +270,7 @@ void step_row(int row, int direction) {
         display.ui_scale = std::min(display.ui_scale, largest);
         break;
     }
-    case view_row: display.view_3d = !display.view_3d; break;
+    case view_row: display.view = sdl_video::NextBattleView(display.view, direction > 0); break;
     case filter_row:
         display.filter = sdl_video::CycleScalingFilter(display.filter, direction > 0);
         break;
@@ -501,7 +501,7 @@ void draw_settings() {
             const int size = sdl_video::FitUiScale(choice.ui_scale, choice.resolution);
             std::snprintf(value, sizeof value, choice.ui_scale ? "%d%%" : "AUTO (%d%%)", size);
         } else if (row == view_row) {
-            draw_row(row, display[row], choice.view_3d ? "3D" : "2D", colors);
+            draw_row(row, display[row], choice.view == sdl_video::BattleView::Flat ? "2D" : choice.view == sdl_video::BattleView::Ground ? "3D MAP" : "3D", colors);
             continue;
         } else if (row == scale_row) {
             std::snprintf(value, sizeof value, "%dx", choice.scale);

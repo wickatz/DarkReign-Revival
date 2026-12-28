@@ -1,0 +1,152 @@
+#include "render/models.h"
+
+#include "render/hd_art.h"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+
+namespace dk::models {
+namespace {
+
+constexpr std::uint64_t catalogue_key = 1;
+constexpr std::uint32_t version = 1;
+
+hd_art::Pack& pack() {
+    static hd_art::Pack pack("models.hd");
+    return pack;
+}
+
+class Reader {
+public:
+    explicit Reader(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
+    template<class T>
+    T Get() {
+        T value{};
+        Get(&value, 1);
+        return value;
+    }
+    template<class T>
+    void Get(T* out, std::size_t count) {
+        const auto size = count * sizeof(T);
+        if (!good_ || bytes_.size() - at_ < size) { good_ = false; return; }
+        if (size) std::memcpy(out, bytes_.data() + at_, size);
+        at_ += size;
+    }
+    // False when there can't be this many.
+    template<class T>
+    bool Get(std::vector<T>& out, std::size_t count) {
+        if (!good_ || (bytes_.size() - at_) / sizeof(T) < count) return good_ = false;
+        out.resize(count);
+        Get(out.data(), count);
+        return true;
+    }
+    bool Good() const { return good_; }
+
+private:
+    const std::vector<std::uint8_t>& bytes_;
+    std::size_t at_{};
+    bool good_ = true;
+};
+
+struct Catalogue {
+    std::vector<Model> models;
+    std::unordered_map<std::string, Entry> entries;
+};
+
+Catalogue read_catalogue() {
+    std::vector<std::uint8_t> bytes;
+    if (!pack().Read(catalogue_key, bytes)) return {};
+    Reader in(bytes);
+    if (in.Get<std::uint32_t>() != version) return {};
+    Catalogue out;
+    const auto models = in.Get<std::uint32_t>();
+    for (std::uint32_t i = 0; i < models && in.Good(); ++i) {
+        Model model;
+        for (auto* key : {&model.mesh, &model.color, &model.surface, &model.normal}) *key = in.Get<std::uint64_t>();
+        model.radius = in.Get<float>();
+        out.models.push_back(model);
+    }
+    const auto sprites = in.Get<std::uint32_t>();
+    for (std::uint32_t i = 0; i < sprites && in.Good(); ++i) {
+        char name[17]{};
+        in.Get(name, 16);
+        Entry entry;
+        entry.role = static_cast<Role>(in.Get<std::uint32_t>());
+        entry.model = in.Get<std::int32_t>();
+        entry.anchor_x = in.Get<float>();
+        entry.anchor_y = in.Get<float>();
+        entry.follows = in.Get<std::uint32_t>() != 0;
+        in.Get(entry.deck, 3);
+        entry.still_from = in.Get<std::uint32_t>();
+        entry.still_heading = in.Get<float>();
+        char terrain[17]{};
+        in.Get(terrain, 16);
+        entry.terrain = terrain;
+        const auto frames = in.Get<std::uint32_t>();
+        in.Get(entry.poses, frames);
+        if (in.Good() && (entry.role == Role::Nothing || (entry.model >= 0 && entry.model < static_cast<int>(out.models.size()) && !entry.poses.empty())))
+            out.entries.emplace(name, std::move(entry));
+    }
+    return in.Good() ? std::move(out) : Catalogue{};
+}
+
+const Catalogue& catalogue() {
+    static const Catalogue result = read_catalogue();
+    return result;
+}
+
+} // namespace
+
+bool Available() { return !catalogue().entries.empty(); }
+
+static std::string lower(std::string_view text) {
+    std::string out(text);
+    for (auto& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return out;
+}
+
+const Entry* Find(std::string_view sprite, std::string_view terrain) {
+    if (const auto slash = sprite.find_last_of("\\/:"); slash != std::string_view::npos) sprite.remove_prefix(slash + 1);
+    if (const auto dot = sprite.find('.'); dot != std::string_view::npos) sprite = sprite.substr(0, dot);
+    const auto& entries = catalogue().entries;
+    const auto found = entries.find(lower(sprite));
+    if (found == entries.end()) return nullptr;
+    const auto& entry = found->second;
+    return entry.terrain.empty() || entry.terrain == lower(terrain) ? &entry : nullptr;
+}
+
+int Count() { return static_cast<int>(catalogue().models.size()); }
+const Model& Get(int model) { return catalogue().models[static_cast<std::size_t>(model)]; }
+
+static bool read_mesh(int model, Mesh& mesh) {
+    std::vector<std::uint8_t> bytes;
+    if (!pack().Read(Get(model).mesh, bytes)) return false;
+    Reader in(bytes);
+    const auto vertices = in.Get<std::uint32_t>(), indices = in.Get<std::uint32_t>(), parts = in.Get<std::uint32_t>(), poses = in.Get<std::uint32_t>();
+    if (!in.Good() || vertices > 65536 || !parts || parts > max_parts || !poses || poses > 255) return false;
+    mesh.parts = static_cast<int>(parts);
+    if (!in.Get(mesh.vertices, vertices) || !in.Get(mesh.indices, indices) || !in.Get(mesh.poses, static_cast<std::size_t>(poses) * parts * 12) ||
+        !in.Get(mesh.states, poses)) return false;
+    return std::ranges::all_of(mesh.indices, [&](auto i) { return i < vertices; }) &&
+        std::ranges::all_of(mesh.vertices, [&](const auto& v) { return v.part >= 0 && v.part < static_cast<float>(parts); });
+}
+
+const Mesh* Shape(int model) {
+    static std::unordered_map<int, Mesh> meshes;
+    const auto [at, added] = meshes.try_emplace(model);
+    if (added && !read_mesh(model, at->second)) at->second = {};
+    return at->second.vertices.empty() ? nullptr : &at->second;
+}
+
+bool Load(std::uint64_t picture, int& width, int& height, std::vector<std::uint8_t>& rgb) {
+    hd_art::Picture decoded;
+    if (!pack().Load(picture, decoded)) return false;
+    width = decoded.width;
+    height = decoded.height;
+    rgb = std::move(decoded.rgb);
+    return true;
+}
+
+} // namespace dk::models

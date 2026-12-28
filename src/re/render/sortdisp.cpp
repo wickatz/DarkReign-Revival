@@ -10,6 +10,7 @@
 #include "core/dk_globals.h"
 #include "render/graph.h"
 #include "render/hd_battle.h"
+#include "render/models.h"
 #include "render/view3d.h"
 #include "render/sprite.h"
 
@@ -487,7 +488,7 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
 
     const bool lowest = layer == &display_layers()[0], low = lowest || layer == &display_layers()[1];
     const auto draw_series = [&](DISPLAY_ELEMENT* head) {
-        const bool upright = view3d::Active() && !lowest;
+        const bool upright = view3d::Active() && !lowest, modelled = view3d::ShowsModels();
         const auto foot = upright ? Sortdisp_Foot(head) : PATH_POINT{};
         for (auto* element = head; element; element = element->connected_next) {
             if (!(element->flags & visible_flag)) continue;
@@ -514,6 +515,13 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
                 width, height, colors, caps, type);
             if (upright && !(low && type == 2)) view3d::Stand(foot.x, foot.y); // Shadows of units are flat.
             else view3d::Lie();
+            if (modelled) {
+                if (type == 2 && view3d::Modelled(world_x, world_y)) continue; // It has a real shadow.
+                if (const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name)) {
+                    hd_battle::Model(element, *model, sprite, frame_id, rotation, x, y, colors, type);
+                    continue;
+                }
+            }
             hd_battle::Sprite(sprite, frame_id, rotation, x, y, colors, type);
         }
     };

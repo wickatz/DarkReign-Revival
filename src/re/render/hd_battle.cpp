@@ -2,6 +2,7 @@
 
 #include "core/dk_globals.h"
 #include "render/hd_art.h"
+#include "render/models.h"
 #include "render/sprite.h"
 #include "render/view3d.h"
 #include "world/tile.h"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include <numbers>
 #include <string>
 #include <unordered_map>
 
@@ -825,6 +827,46 @@ void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const s
         each(place, [&](Pixel& out, std::size_t i) {
             if (const auto alpha = coverage(i) * strength >> 8) out = mix(out, color(i), alpha);
         });
+    }
+}
+
+void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
+           const std::uint8_t* colors, int effect) {
+    if (!Active() || !state.scene || effect == 2 || effect == 7 || effect > 8 || Sprite_Caps(sprite) != pixels) return;
+    view3d::Figure figure;
+    figure.key = key;
+    figure.entry = &entry;
+    figure.frame = frame;
+    figure.heading = static_cast<std::uint32_t>(frame) >= entry.still_from ? entry.still_heading * std::numbers::pi / 180
+        : Sprite_Rotations(sprite) > 1 ? rotation * 2 * std::numbers::pi / Sprite_Rotations(sprite)
+                                       : std::numbers::pi * 3 / 2; // South, the way it was modelled.
+    figure.x = x + entry.anchor_x;
+    figure.y = y + entry.anchor_y;
+    auto& look = figure.look;
+    constexpr int team_color = 3; // Of the shades, one that the light makes like the pictures.
+    const auto team = unpack(palette_color(colors[team_first + team_color]));
+    look.team[0] = team.r / 255;
+    look.team[1] = team.g / 255;
+    look.team[2] = team.b / 255;
+    if (effect == 1) {
+        const auto& tint = FindTint(colors);
+        for (int row = 0; row < 3; ++row)
+            for (int column = 0; column < 4; ++column) look.tint[row * 4 + column] = tint.m[row][column] / (column == 3 ? 255.0F : 1.0F);
+    } else if (effect == 8) {
+        const auto stipple = unpack(palette_color(rgb555_palette_indices[0x3DEF]));
+        const float grey[3]{stipple.r, stipple.g, stipple.b};
+        for (int row = 0; row < 3; ++row) {
+            look.tint[row * 5] = 0.5F;
+            look.tint[row * 4 + 3] = grey[row] / 510;
+        }
+    } else if (effect >= 3) {
+        look.opacity = 1 - state.cover[(effect < 5 ? 0 : 2) + (effect & 1 ? 0 : 1)];
+    }
+    view3d::Place(figure);
+    if (entry.role != models::Role::Attached) {
+        const auto& s = shape(sprite, frame, rotation);
+        const double scale = state.scale;
+        if (!s.color.empty()) view3d::Touch(x + s.left / scale, y + s.top / scale, s.width / scale, s.height / scale);
     }
 }
 

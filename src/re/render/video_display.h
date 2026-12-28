@@ -62,6 +62,13 @@ inline constexpr Position CenterPosition(Position origin, Resolution area, Resol
             origin.y + std::max(0, area.height - size.height) / 2};
 }
 
+// The battlefield as it was, or as a landscape with flat pictures on it, or with models
+// where there are any. Both need the full-colour pictures.
+enum class BattleView { Flat, Ground, Models };
+inline constexpr BattleView NextBattleView(BattleView view, bool forward = true) {
+    return static_cast<BattleView>((static_cast<int>(view) + (forward ? 1 : 2)) % 3);
+}
+
 struct DisplaySettings {
     Resolution resolution{640, 480};
     DisplayMode mode = DisplayMode::Windowed;
@@ -69,7 +76,7 @@ struct DisplaySettings {
     int ui_scale = 0; // In-game interface size in percent; 0 follows the window.
     int screen = 0;
     ScalingFilter filter = ScalingFilter::Off;
-    bool view_3d = true; // The battlefield in three dimensions, where the full-colour pictures are installed.
+    BattleView view = BattleView::Models;
     bool operator==(const DisplaySettings&) const = default;
 };
 

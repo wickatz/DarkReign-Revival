@@ -12,6 +12,8 @@
 // each step of that drawing is repeated here with artwork from upscaled/battle.hd:
 // ground, sprites, shadows, distortions and fog. Positions are in pixels of the
 // game's battlefield frame, whose first 32 rows lie under the top bar.
+namespace dk::models { struct Entry; }
+
 namespace dk::hd_battle {
 
 bool Available(); // The player has the artwork.
@@ -44,6 +46,9 @@ void FinishGround(int x, int y, int width, int height);
 void Black(int x, int y, int width, int height);
 
 void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const std::uint8_t* colors, int effect);
+// The same with a model in its place, for view3d. key: see view3d::Figure.
+void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
+           const std::uint8_t* colors, int effect);
 // map: for every pixel the place in a square of `stride` columns it shows, and a shade.
 void Distort(const std::uint8_t* map, int x, int y, int side, int stride);
 // texture: 256x256 shades. u and v are 16.16 positions in it for the pixel at (x, y).

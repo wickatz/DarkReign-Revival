@@ -39,7 +39,7 @@ bool Textfile_SaveGameplaySettings();
 bool Textfile_SaveAudioSettings();
 bool Textfile_LoadDisplaySettings(sdl_video::DisplaySettings& settings);
 bool Textfile_SaveDisplaySettings(const sdl_video::DisplaySettings& settings);
-bool Textfile_SaveView3D(bool view_3d);
+bool Textfile_SaveBattleView(int view);
 std::int32_t Textfile_ModifyPlayerName(const char* name);
 std::int32_t Textfile_ModifyActiveNetServer(const char* server);
 std::int32_t Textfile_ClearActiveNetServerScan();

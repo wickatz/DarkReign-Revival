@@ -1,5 +1,7 @@
 #pragma once
 
+#include "render/video_display.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -7,19 +9,22 @@
 //
 // The game still plays on its flat map. While this is active, the ground is drawn
 // as a landscape with the map's own heights, seen by a tilted camera, and every
-// sprite stands or lies on it. The game believes in a larger view that covers all
+// sprite stands or lies on it, or has a model in its place. The game believes in a larger view that covers all
 // the camera sees, so it keeps finding, sorting and uncovering things by itself.
 //
 // Units: a map pixel is 1/24 tile; heights are in map pixels too. Screen positions
 // are window pixels from the top left corner of the battlefield.
+namespace dk::models { struct Entry; }
+
 namespace dk::view3d {
 
 struct Point { double x{}, y{}; };
 struct Spot { double x{}, y{}, scale = 1, depth{}; }; // scale: window pixels per map pixel there.
 struct Size { int width{}, height{}; };
 
+sdl_video::BattleView Look() noexcept; // What the player wants, as far as it is possible.
+void SetLook(sdl_video::BattleView look) noexcept;
 bool Wanted() noexcept;
-void SetWanted(bool wanted) noexcept;
 void GiveUp() noexcept; // The graphics card can't show it.
 
 // width, height: the battlefield on screen. scale: window pixels per map pixel at the
@@ -60,10 +65,22 @@ enum class Paint : std::uint8_t {
     Light,   // Multiplies what is there by twice its value.
     Ripple,  // Shows what is there from somewhere else. Red and green: how far, blue: light.
 };
-struct Batch { Paint paint; int page, first, count; };
+struct Batch { Paint paint; bool lies; int page, first, count; };
 struct Patch { int page, x, y, width, height; std::vector<std::uint32_t> pixels; };
-constexpr int page_side = 2048;
+constexpr int page_side = 2048, shadow_side = 2048;
 constexpr float ripple_step = 3; // Values per map pixel in a ripple, around 128.
+
+// A model in the scene.
+struct Instance {
+    int model{};
+    float matrix[12]{};   // Three rows, from the model to tiles (x, y, height).
+    std::size_t pose{};   // Where its parts start in Scene::poses.
+    float team[3]{};      // The player's colour.
+    float tint[12]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; // Three rows, for the finished colour.
+    float opacity = 1;
+    bool seen{};          // False when only its shadow is in the picture.
+    float cut{}, burn{};  // See models::State.
+};
 
 struct Scene {
     std::uint64_t serial{}; // Zero while there is nothing to show.
@@ -76,6 +93,12 @@ struct Scene {
     std::vector<std::uint8_t> fog;
     std::vector<Vertex> vertices;
     std::vector<Batch> batches;
+    bool models{};
+    float light[16]{};      // From tiles to the picture that the sun sees.
+    float sun[3]{};         // Towards it.
+    float eye[3]{};
+    std::vector<Instance> instances;
+    std::vector<float> poses;
 };
 
 // The ground as a grid of heights in tiles, `subdivisions` steps to the tile.
@@ -102,6 +125,20 @@ void ForgetPictures();
 void Draw(Paint paint, const Slot& slot, double left, double top, double width, double height);
 // Lies on the ground, with its own place in the picture for each corner: top left, top right, bottom left.
 void DrawTurned(Paint paint, const Slot& slot, double left, double top, double width, double height, const Point (&corners)[3]);
+
+// A sprite that has a model.
+struct Figure {
+    const void* key{}; // Tells it apart from others like it, from frame to frame.
+    const models::Entry* entry{};
+    int frame{};
+    double heading{};  // Anticlockwise from the right, in radians.
+    double x{}, y{};   // The middle, in the game's view.
+    Instance look;     // Its colours.
+};
+bool ShowsModels();
+void Place(const Figure& figure);
+void Touch(double left, double top, double width, double height); // The mouse finds it here, for Pick.
+bool Modelled(int map_x, int map_y); // A model with its own shadow stood here a moment ago.
 void SetFog(int width, int height, const std::vector<std::uint8_t>& fog);
 
 // The sprite standing at a place on screen, as the place on the flat map its picture would be.

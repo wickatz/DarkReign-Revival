@@ -29,6 +29,8 @@ public:
     // False when there is no such picture.
     bool Load(std::uint64_t fingerprint, Picture& picture);
 
+    bool Read(std::uint64_t fingerprint, std::vector<std::uint8_t>& bytes); // As it is in the file.
+
 private:
     struct Entry { std::uint32_t offset, size; };
     struct CloseFile { void operator()(std::FILE* file) const { std::fclose(file); } };

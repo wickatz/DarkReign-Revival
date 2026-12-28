@@ -3,6 +3,7 @@
 
 #include "platform/video_gl_filters.h"
 #include "render/hd_battle.h"
+#include "render/models.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -22,13 +23,35 @@ constexpr const char* precision =
     "precision mediump float;\n"
     "#endif\n";
 
+// How much sun reaches a place: 1 in the light. The map keeps depths in four bytes.
+constexpr const char* sunlight =
+    "uniform sampler2D u_shadow;\n"
+    "uniform float u_shadow_side;\n"
+    "float shade_at(vec2 at, float depth) { return step(depth, dot(texture2D(u_shadow, at), vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 0.0))); }\n"
+    "float smooth_shade(vec2 at, float depth) {\n"
+    "    vec2 grid = at * u_shadow_side - 0.5, part = fract(grid), step_ = vec2(1.0 / u_shadow_side, 0.0);\n"
+    "    vec2 base = (floor(grid) + 0.5) / u_shadow_side;\n"
+    "    return mix(mix(shade_at(base, depth), shade_at(base + step_.xy, depth), part.x),\n"
+    "               mix(shade_at(base + step_.yx, depth), shade_at(base + step_.xx, depth), part.x), part.y);\n"
+    "}\n"
+    "float sunlight(vec3 place, float bias) {\n"
+    "    vec3 at = place * 0.5 + 0.5;\n"
+    "    if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) return 1.0;\n"
+    "    float depth = at.z - bias, reach = 1.1 / u_shadow_side;\n"
+    "    return (smooth_shade(at.xy + vec2(-reach, -reach), depth) + smooth_shade(at.xy + vec2(reach, -reach), depth) +\n"
+    "            smooth_shade(at.xy + vec2(-reach, reach), depth) + smooth_shade(at.xy + vec2(reach, reach), depth)) * 0.25;\n"
+    "}\n";
+
 constexpr const char* ground_vertex =
     "#version 100\n"
     "attribute vec3 a_position;\n"
     "uniform mat4 u_matrix;\n"
+    "uniform mat4 u_light;\n"
     "uniform vec4 u_window;\n"
     "varying vec2 v_at;\n"
+    "varying vec3 v_sun;\n"
     "void main() {\n"
+    "    v_sun = (u_light * vec4(a_position, 1.0)).xyz;\n"
     "    v_at = a_position.xy - u_window.xy;\n"
     "    gl_Position = u_matrix * vec4(a_position, 1.0);\n"
     "}\n";
@@ -39,8 +62,9 @@ constexpr const char* ground_fragment =
     "uniform sampler2D u_ground, u_fog;\n"
     "uniform vec4 u_window, u_fog_place;\n"
     "uniform vec2 u_ring;\n"
-    "uniform float u_detail;\n"
+    "uniform float u_detail, u_shadows;\n"
     "varying vec2 v_at;\n"
+    "varying vec3 v_sun;\n"
     "vec3 tile(vec2 at) {\n"
     "    vec2 ring = mod(at + mod(u_window.xy, u_ring), u_ring);\n"
     "    vec2 edge = vec2(0.5 / (24.0 * u_detail));\n"
@@ -58,8 +82,98 @@ constexpr const char* ground_fragment =
     "    float edge = 0.5 / (24.0 * u_detail);\n"
     "    c += jump(vec2(border.x, v_at.y), vec2(edge, 0.0), from.x < 0.0 ? 1.0 : -1.0, abs(from.x));\n"
     "    c += jump(vec2(v_at.x, border.y), vec2(0.0, edge), from.y < 0.0 ? 1.0 : -1.0, abs(from.y));\n"
+    "    if (u_shadows > 0.0) c *= mix(vec3(0.52, 0.47, 0.44), vec3(1.0), sunlight(v_sun, 0.0012));\n"
     "    c *= 1.0 - texture2D(u_fog, (v_at + u_window.xy - u_fog_place.xy) / u_fog_place.zw).r;\n"
     "    gl_FragColor = vec4(c, 1.0);\n"
+    "}\n";
+
+// The world is east, south and up, in tiles. A part's place comes first, then the model's.
+constexpr const char* model_vertex =
+    "#version 100\n"
+    "attribute vec3 a_position;\n"
+    "attribute vec2 a_uv;\n"
+    "attribute float a_part;\n"
+    "uniform vec4 u_parts[48];\n"
+    "uniform vec4 u_model[3];\n"
+    "uniform mat4 u_matrix, u_light;\n"
+    "varying vec2 v_uv;\n"
+    "varying vec3 v_world, v_sun, v_turn_x, v_turn_y, v_turn_z;\n"
+    "varying float v_height;\n"
+    "void main() {\n"
+    "    int part = int(a_part + 0.5) * 3;\n"
+    "    vec4 px = u_parts[part], py = u_parts[part + 1], pz = u_parts[part + 2], at = vec4(a_position, 1.0);\n"
+    "    vec4 local = vec4(dot(px, at), dot(py, at), dot(pz, at), 1.0);\n"
+    "    vec3 world = vec3(dot(u_model[0], local), dot(u_model[1], local), dot(u_model[2], local));\n"
+    "    v_turn_x = px.xyz * u_model[0].x + py.xyz * u_model[0].y + pz.xyz * u_model[0].z;\n"
+    "    v_turn_y = px.xyz * u_model[1].x + py.xyz * u_model[1].y + pz.xyz * u_model[1].z;\n"
+    "    v_turn_z = px.xyz * u_model[2].x + py.xyz * u_model[2].y + pz.xyz * u_model[2].z;\n"
+    "    v_uv = a_uv;\n"
+    "    v_world = world;\n"
+    "    v_height = local.z;\n"
+    "    v_sun = (u_light * vec4(world, 1.0)).xyz;\n"
+    "    gl_Position = u_matrix * vec4(world, 1.0);\n"
+    "}\n";
+
+constexpr const char* model_fragment =
+    "uniform sampler2D u_color, u_surface, u_normal, u_fog;\n"
+    "uniform vec4 u_fog_place, u_tint[3];\n"
+    "uniform vec3 u_team, u_sun, u_eye;\n"
+    "uniform vec3 u_state;\n" // Opacity, cut, burn.
+    "varying vec2 v_uv;\n"
+    "varying vec3 v_world, v_sun, v_turn_x, v_turn_y, v_turn_z;\n"
+    "varying float v_height;\n"
+    "float speckle(vec3 at) {\n"
+    "    vec3 cell = floor(at), part = fract(at);\n"
+    "    part = part * part * (3.0 - 2.0 * part);\n"
+    "    vec4 seed = vec4(0.0, 1.0, 57.0, 58.0) + dot(cell, vec3(1.0, 57.0, 113.0));\n"
+    "    vec4 low = fract(sin(seed) * 43758.55), high = fract(sin(seed + 113.0) * 43758.55);\n"
+    "    vec4 level = mix(low, high, part.z);\n"
+    "    return mix(mix(level.x, level.y, part.x), mix(level.z, level.w, part.x), part.y);\n"
+    "}\n"
+    "void main() {\n"
+    "    float over = v_height - u_state.y;\n"
+    "    if (over > 0.0) discard;\n"
+    "    vec3 color = texture2D(u_color, v_uv).rgb, surface = texture2D(u_surface, v_uv).rgb;\n"
+    "    vec3 bump = texture2D(u_normal, v_uv).rgb * 2.0 - 1.0;\n"
+    "    vec3 normal = normalize(vec3(dot(v_turn_x, bump), dot(v_turn_y, bump), dot(v_turn_z, bump)));\n"
+    "    float grey = dot(color, vec3(0.3, 0.55, 0.15));\n"
+    "    color = mix(color, u_team * min(1.25, grey * 1.35), surface.r);\n"
+    "    color *= color;\n"
+    "    if (u_state.z > 0.0) {\n"
+    "        float soot = smoothstep(0.25, 0.62, speckle(v_world * vec3(3.1, 3.1, 4.3)) * 0.65 + speckle(v_world * 11.0) * 0.35);\n"
+    "        color *= mix(1.0, 0.10, soot * u_state.z);\n"
+    "        color += vec3(0.55, 0.09, 0.01) * u_state.z * smoothstep(0.80, 0.95, speckle(v_world * 7.0 + 3.0)) * soot;\n"
+    "        surface.b *= 1.0 - soot;\n"
+    "    }\n"
+    "    vec3 eye = normalize(u_eye - v_world);\n"
+    "    float facing = dot(normal, u_sun), sun = max(facing, 0.0);\n"
+    "    if (sun > 0.0) sun *= sunlight(v_sun, 0.0009 + 0.0012 * (1.0 - facing));\n"
+    "    vec3 sky = mix(vec3(0.15, 0.12, 0.10), vec3(0.27, 0.31, 0.38), normal.z * 0.5 + 0.5);\n"
+    "    float sharp = 1.0 - surface.g, power = 4.0 + 90.0 * sharp * sharp;\n"
+    "    float shine = pow(max(dot(normal, normalize(eye + u_sun)), 0.0), power) * (0.05 + sharp * sharp * 0.9);\n"
+    "    float rim = pow(1.0 - max(dot(normal, eye), 0.0), 4.0) * sharp;\n"
+    "    vec3 metal = mix(vec3(0.35), color * 1.6 + 0.12, surface.b);\n"
+    "    vec3 light = color * (sky + vec3(1.28, 1.17, 1.02) * sun) + metal * (shine * sun * 2.2 + rim * 0.35 * sky);\n"
+    "    float top = max(light.r, max(light.g, light.b));\n"
+    "    if (top > 0.6) light *= (1.0 - 0.4 * exp((0.6 - top) / 0.4)) / top;\n" // Bright colours keep their hue.
+    "    if (u_state.y < 50.0) light = mix(light, vec3(0.9, 0.42, 0.06), smoothstep(-0.05, -0.01, over) * (1.0 - abs(normal.z)) * 0.8);\n"
+    "    light = sqrt(light);\n"
+    "    light = vec3(dot(u_tint[0], vec4(light, 1.0)), dot(u_tint[1], vec4(light, 1.0)), dot(u_tint[2], vec4(light, 1.0)));\n"
+    "    light *= 1.0 - texture2D(u_fog, (v_world.xy - u_fog_place.xy) / u_fog_place.zw).r;\n"
+    // The trodden earth around a building runs out into the ground.
+    "    float low = v_height + 0.03 * speckle(v_world * 9.0) - 0.015, soft = smoothstep(0.008, 0.045, low);\n"
+    "    float opacity = u_state.x * mix(1.0, soft, smoothstep(0.7, 0.9, normal.z));\n"
+    "    if (opacity < 0.02) discard;\n"
+    "    gl_FragColor = vec4(light.bgr, opacity);\n" // The scene is kept in the order of its pictures.
+    "}\n";
+
+constexpr const char* shadow_fragment =
+    "uniform vec3 u_state;\n"
+    "varying float v_height;\n"
+    "void main() {\n"
+    "    if (v_height > u_state.y) discard;\n"
+    "    vec3 depth = fract(gl_FragCoord.z * vec3(1.0, 255.0, 65025.0));\n"
+    "    gl_FragColor = vec4(depth - depth.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0), 1.0);\n"
     "}\n";
 
 constexpr const char* picture_vertex =
@@ -102,8 +216,28 @@ constexpr const char* ripple_fragment =
 constexpr const char* copy_fragment =
     "uniform sampler2D u_picture;\n"
     "uniform float u_brightness;\n"
+    "uniform vec2 u_texel;\n" // Zero to leave the edges as they are.
     "varying vec2 v_uv;\n"
-    "void main() { gl_FragColor = vec4(texture2D(u_picture, v_uv).bgr * u_brightness, 1.0); }\n";
+    "vec3 at(vec2 place) { return texture2D(u_picture, place).rgb; }\n"
+    "float light(vec3 color) { return dot(color, vec3(0.114, 0.587, 0.299)); }\n"
+    "void main() {\n"
+    "    vec3 c = at(v_uv);\n"
+    "    if (u_texel.x > 0.0) {\n"
+    "        float a = light(at(v_uv + vec2(-0.5, -0.5) * u_texel)), b = light(at(v_uv + vec2(0.5, -0.5) * u_texel));\n"
+    "        float d = light(at(v_uv + vec2(-0.5, 0.5) * u_texel)), e = light(at(v_uv + vec2(0.5, 0.5) * u_texel)), m = light(c);\n"
+    "        float low = min(m, min(min(a, b), min(d, e))), high = max(m, max(max(a, b), max(d, e)));\n"
+    "        if (high - low > max(0.06, high * 0.14)) {\n"
+    "            vec2 along = vec2(d + e - a - b, a + d - b - e);\n"
+    "            float least = 1.0 / (min(abs(along.x), abs(along.y)) + max((a + b + d + e) * 0.03, 0.008));\n"
+    "            along = clamp(along * least, -6.0, 6.0) * u_texel;\n"
+    "            vec3 near = (at(v_uv - along / 6.0) + at(v_uv + along / 6.0)) * 0.5;\n"
+    "            vec3 wide = near * 0.5 + (at(v_uv - along * 0.5) + at(v_uv + along * 0.5)) * 0.25;\n"
+    "            float level = light(wide);\n"
+    "            c = level < low || level > high ? near : wide;\n"
+    "        }\n"
+    "    }\n"
+    "    gl_FragColor = vec4(c.bgr * u_brightness, 1.0);\n"
+    "}\n";
 
 unsigned build(const GlesFunctions& api, const char* vertex, const std::string& fragment) {
     const auto compile = [&](GLenum kind, const char* text) {
@@ -158,23 +292,26 @@ unsigned new_texture(const GlesFunctions& api, GLenum format, int width, int hei
 
 bool SceneRenderer::Prepare() {
     if (prepared_ || failed_) return prepared_;
-    ground_.id = build(api_, ground_vertex, ground_fragment);
+    ground_.id = build(api_, ground_vertex, std::string(sunlight) + ground_fragment);
     picture_.id = build(api_, picture_vertex, picture_fragment);
     light_.id = build(api_, picture_vertex, light_fragment);
     ripple_.id = build(api_, picture_vertex, ripple_fragment);
     copy_.id = build(api_, picture_vertex, copy_fragment);
-    failed_ = !ground_.id || !picture_.id || !light_.id || !ripple_.id || !copy_.id;
+    model_.id = build(api_, model_vertex, std::string(sunlight) + model_fragment);
+    shadow_.id = build(api_, model_vertex, shadow_fragment);
+    failed_ = !model_.id || !shadow_.id || !ground_.id || !picture_.id || !light_.id || !ripple_.id || !copy_.id;
     if (failed_) return false;
     const auto units = [&](const Program& program, std::initializer_list<const char*> names) {
         api_.glUseProgram(program.id);
         int unit = 0;
         for (const auto* name : names) api_.glUniform1i(api_.glGetUniformLocation(program.id, name), unit++);
     };
-    units(ground_, {"u_ground", "u_fog"});
+    units(ground_, {"u_ground", "u_fog", "u_shadow"});
     units(picture_, {"u_picture", "u_fog"});
     units(light_, {"u_picture"});
     units(ripple_, {"u_picture", "u_behind"});
     units(copy_, {"u_picture"});
+    units(model_, {"u_color", "u_surface", "u_normal", "u_fog", "u_shadow"});
     std::vector<std::uint16_t> indices;
     indices.reserve(static_cast<std::size_t>(chunk_side) * chunk_side * 6);
     for (int y = 0; y < chunk_side; ++y)
@@ -310,6 +447,12 @@ void SceneRenderer::DrawGround(const view3d::Scene& scene) {
     api_.glUniform4f(uniform("u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
     api_.glUniform2f(uniform("u_ring"), static_cast<float>(ground_width_ / ground.side), static_cast<float>(ground_height_ / ground.side));
     api_.glUniform1f(uniform("u_detail"), static_cast<float>(ground.side) / 24);
+    const bool shadows = scene.models && shadow_map_;
+    api_.glUniform1f(uniform("u_shadows"), shadows ? 1.0F : 0.0F);
+    api_.glUniform1f(uniform("u_shadow_side"), static_cast<float>(view3d::shadow_side));
+    api_.glUniformMatrix4fv(uniform("u_light"), 1, GL_FALSE, scene.light);
+    api_.glActiveTexture(GL_TEXTURE2);
+    api_.glBindTexture(GL_TEXTURE_2D, shadows ? shadow_map_ : fog_texture_);
     api_.glActiveTexture(GL_TEXTURE1);
     api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
     api_.glActiveTexture(GL_TEXTURE0);
@@ -332,17 +475,17 @@ void SceneRenderer::DrawGround(const view3d::Scene& scene) {
     api_.glDepthMask(GL_FALSE);
 }
 
-void SceneRenderer::DrawBatches(const view3d::Scene& scene) {
+void SceneRenderer::DrawBatches(const view3d::Scene& scene, bool lying) {
     using view3d::Paint;
     if (scene.vertices.empty()) return;
     api_.glBindBuffer(GL_ARRAY_BUFFER, vertices_);
-    api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(scene.vertices.size() * sizeof(view3d::Vertex)), scene.vertices.data(), GL_STREAM_DRAW);
+    if (lying) api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(scene.vertices.size() * sizeof(view3d::Vertex)), scene.vertices.data(), GL_STREAM_DRAW);
     api_.glEnable(GL_BLEND);
     unsigned program = 0;
     GLint places[3]{-1, -1, -1};
     const auto leave = [&] { for (auto& place : places) if (place >= 0) { api_.glDisableVertexAttribArray(static_cast<GLuint>(place)); place = -1; } };
     for (const auto& batch : scene.batches) {
-        if (batch.page < 0 || batch.page >= static_cast<int>(pages_.size())) continue;
+        if ((batch.lies && batch.paint != Paint::Ripple) != lying || batch.page < 0 || batch.page >= static_cast<int>(pages_.size())) continue;
         const auto wanted = batch.paint == Paint::Picture ? picture_.id : batch.paint == Paint::Light ? light_.id : ripple_.id;
         if (batch.paint == Paint::Ripple) {
             api_.glActiveTexture(GL_TEXTURE1);
@@ -383,6 +526,141 @@ void SceneRenderer::DrawBatches(const view3d::Scene& scene) {
     api_.glDisable(GL_BLEND);
 }
 
+const SceneRenderer::Shape* SceneRenderer::FindShape(int model) {
+    const auto [at, added] = shapes_.try_emplace(model);
+    auto& shape = at->second;
+    if (!added) return shape.count ? &shape : nullptr;
+    const auto* mesh = models::Shape(model);
+    if (!mesh) return nullptr;
+    const auto& source = models::Get(model);
+    const std::uint64_t pictures[]{source.color, source.surface, source.normal};
+    for (int i = 0; i < 3; ++i) {
+        auto& texture = model_textures_[pictures[i]];
+        if (!texture) {
+            int width = 1, height = 1;
+            std::vector<std::uint8_t> rgb;
+            if (!models::Load(pictures[i], width, height, rgb)) rgb.assign({128, 128, 255});
+            texture = new_texture(api_, GL_RGB, 1, 1);
+            api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            api_.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+            api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            if (!(width & (width - 1)) && !(height & (height - 1))) {
+                api_.glGenerateMipmap(GL_TEXTURE_2D);
+                api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            }
+        }
+        shape.textures[i] = texture;
+    }
+    api_.glGenBuffers(1, &shape.vertices);
+    api_.glBindBuffer(GL_ARRAY_BUFFER, shape.vertices);
+    api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh->vertices.size() * sizeof(models::Vertex)), mesh->vertices.data(), GL_STATIC_DRAW);
+    api_.glGenBuffers(1, &shape.indices);
+    api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, shape.indices);
+    api_.glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh->indices.size() * 2), mesh->indices.data(), GL_STATIC_DRAW);
+    shape.parts = mesh->parts;
+    shape.count = static_cast<int>(mesh->indices.size());
+    return &shape;
+}
+
+// Everything that differs between instances. The program and its attributes are in use.
+void SceneRenderer::BindShape(const Shape& shape, unsigned program, const view3d::Scene& scene, const view3d::Instance& instance) {
+    const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(program, name); };
+    api_.glUniform4fv(uniform("u_parts"), shape.parts * 3, scene.poses.data() + instance.pose);
+    api_.glUniform4fv(uniform("u_model"), 3, instance.matrix);
+    const float state[]{instance.opacity, instance.cut, instance.burn};
+    api_.glUniform3fv(uniform("u_state"), 1, state);
+    api_.glBindBuffer(GL_ARRAY_BUFFER, shape.vertices);
+    api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, shape.indices);
+    constexpr const char* names[]{"a_position", "a_uv", "a_part"};
+    constexpr std::size_t offsets[]{offsetof(models::Vertex, x), offsetof(models::Vertex, u), offsetof(models::Vertex, part)};
+    constexpr int sizes[]{3, 2, 1};
+    for (int i = 0; i < 3; ++i) {
+        const auto place = api_.glGetAttribLocation(program, names[i]);
+        if (place < 0) continue;
+        api_.glEnableVertexAttribArray(static_cast<GLuint>(place));
+        api_.glVertexAttribPointer(static_cast<GLuint>(place), sizes[i], GL_FLOAT, GL_FALSE, sizeof(models::Vertex), reinterpret_cast<const void*>(offsets[i]));
+    }
+}
+
+void SceneRenderer::DrawShadows(const view3d::Scene& scene) {
+    constexpr int side = view3d::shadow_side;
+    if (!shadow_target_) {
+        shadow_map_ = new_texture(api_, GL_RGBA, side, side);
+        api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        api_.glGenRenderbuffers(1, &shadow_depth_);
+        api_.glBindRenderbuffer(GL_RENDERBUFFER, shadow_depth_);
+        api_.glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, side, side);
+        api_.glGenFramebuffers(1, &shadow_target_);
+        api_.glBindFramebuffer(GL_FRAMEBUFFER, shadow_target_);
+        api_.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, shadow_map_, 0);
+        api_.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, shadow_depth_);
+    }
+    api_.glBindFramebuffer(GL_FRAMEBUFFER, shadow_target_);
+    api_.glViewport(0, 0, side, side);
+    api_.glDisable(GL_BLEND);
+    api_.glEnable(GL_DEPTH_TEST);
+    api_.glDepthFunc(GL_LEQUAL);
+    api_.glDepthMask(GL_TRUE);
+    api_.glClearColor(1, 1, 1, 1);
+    api_.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    api_.glUseProgram(shadow_.id);
+    api_.glUniformMatrix4fv(api_.glGetUniformLocation(shadow_.id, "u_matrix"), 1, GL_FALSE, scene.light);
+    for (const auto& instance : scene.instances) {
+        const auto* shape = FindShape(instance.model);
+        if (!shape || instance.opacity < 1) continue;
+        BindShape(*shape, shadow_.id, scene, instance);
+        api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
+    }
+    LeaveShapes(shadow_.id);
+}
+
+void SceneRenderer::LeaveShapes(unsigned program) {
+    for (const auto* name : {"a_position", "a_uv", "a_part"})
+        if (const auto place = api_.glGetAttribLocation(program, name); place >= 0) api_.glDisableVertexAttribArray(static_cast<GLuint>(place));
+    api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+}
+
+void SceneRenderer::DrawModels(const view3d::Scene& scene) {
+    if (scene.instances.empty()) return;
+    const auto id = model_.id;
+    const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(id, name); };
+    api_.glUseProgram(id);
+    api_.glUniformMatrix4fv(uniform("u_matrix"), 1, GL_FALSE, scene.matrix);
+    api_.glUniformMatrix4fv(uniform("u_light"), 1, GL_FALSE, scene.light);
+    api_.glUniform4f(uniform("u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
+    api_.glUniform3fv(uniform("u_sun"), 1, scene.sun);
+    api_.glUniform3fv(uniform("u_eye"), 1, scene.eye);
+    api_.glUniform1f(uniform("u_shadow_side"), static_cast<float>(view3d::shadow_side));
+    api_.glActiveTexture(GL_TEXTURE3);
+    api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
+    api_.glActiveTexture(GL_TEXTURE4);
+    api_.glBindTexture(GL_TEXTURE_2D, shadow_map_);
+    api_.glEnable(GL_DEPTH_TEST);
+    api_.glDepthMask(GL_TRUE);
+    api_.glEnable(GL_BLEND);
+    api_.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    for (const bool see_through : {false, true}) {
+        for (const auto& instance : scene.instances) {
+            if (!instance.seen || (instance.opacity < 1) != see_through) continue;
+            const auto* shape = FindShape(instance.model);
+            if (!shape) continue;
+            for (int i = 0; i < 3; ++i) {
+                api_.glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
+                api_.glBindTexture(GL_TEXTURE_2D, shape->textures[i]);
+            }
+            BindShape(*shape, id, scene, instance);
+            api_.glUniform3fv(uniform("u_team"), 1, instance.team);
+            api_.glUniform4fv(uniform("u_tint"), 3, instance.tint);
+            api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
+        }
+    }
+    LeaveShapes(id);
+    api_.glDisable(GL_BLEND);
+    api_.glDepthMask(GL_FALSE);
+    api_.glActiveTexture(GL_TEXTURE0);
+}
+
 bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable_height, float brightness) {
     if (!scene.serial || !Prepare()) return false;
     api_.glActiveTexture(GL_TEXTURE0);
@@ -397,13 +675,16 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
         UploadGround();
         UploadPictures();
         UploadFog(scene);
+        if (scene.models) DrawShadows(scene);
         api_.glBindFramebuffer(GL_FRAMEBUFFER, target_);
         api_.glViewport(0, 0, width_, height_);
         api_.glDepthMask(GL_TRUE);
         api_.glClearColor(0, 0, 0, 1);
         api_.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         DrawGround(scene);
-        DrawBatches(scene);
+        DrawBatches(scene, true); // What lies on the ground is below everything else.
+        if (scene.models) DrawModels(scene);
+        DrawBatches(scene, false);
         api_.glDisable(GL_DEPTH_TEST);
         api_.glDepthMask(GL_TRUE);
         api_.glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -413,6 +694,7 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
     api_.glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STREAM_DRAW);
     api_.glUseProgram(copy_.id);
     api_.glUniform1f(api_.glGetUniformLocation(copy_.id, "u_brightness"), brightness);
+    api_.glUniform2f(api_.glGetUniformLocation(copy_.id, "u_texel"), scene.models ? 1.0F / static_cast<float>(width_) : 0, scene.models ? 1.0F / static_cast<float>(height_) : 0);
     api_.glActiveTexture(GL_TEXTURE0);
     api_.glBindTexture(GL_TEXTURE_2D, color_);
     api_.glViewport(area.x, drawable_height - area.y - area.h, area.w, area.h);
@@ -430,7 +712,7 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
 }
 
 void SceneRenderer::Release() {
-    for (auto* program : {&ground_, &picture_, &light_, &ripple_, &copy_}) if (program->id) api_.glDeleteProgram(program->id);
+    for (auto* program : {&ground_, &picture_, &light_, &ripple_, &copy_, &model_, &shadow_}) if (program->id) api_.glDeleteProgram(program->id);
     for (const auto texture : {color_, behind_, ground_texture_, fog_texture_}) if (texture) api_.glDeleteTextures(1, &texture);
     if (!pages_.empty()) api_.glDeleteTextures(static_cast<GLsizei>(pages_.size()), pages_.data());
     if (!chunks_.empty()) api_.glDeleteBuffers(static_cast<GLsizei>(chunks_.size()), chunks_.data());
@@ -438,6 +720,14 @@ void SceneRenderer::Release() {
     if (target_) {
         api_.glDeleteFramebuffers(1, &target_);
         api_.glDeleteRenderbuffers(1, &depth_);
+    }
+    for (const auto& [model, shape] : shapes_)
+        for (const auto buffer : {shape.vertices, shape.indices}) if (buffer) api_.glDeleteBuffers(1, &buffer);
+    for (const auto& [key, texture] : model_textures_) if (texture) api_.glDeleteTextures(1, &texture);
+    if (shadow_target_) {
+        api_.glDeleteFramebuffers(1, &shadow_target_);
+        api_.glDeleteRenderbuffers(1, &shadow_depth_);
+        api_.glDeleteTextures(1, &shadow_map_);
     }
 }
 

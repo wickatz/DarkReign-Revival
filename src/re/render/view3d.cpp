@@ -2,11 +2,14 @@
 
 #include "core/dk_globals.h"
 #include "core/line.h"
+#include "render/models.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <numbers>
+#include <unordered_map>
 #include <utility>
 
 namespace dk::view3d {
@@ -18,7 +21,7 @@ constexpr double field = 30 * std::numbers::pi / 180; // Of view, from top to bo
 constexpr double step = 0.30 * tile;                  // Height of one step on the map.
 constexpr double farthest = 0.75, closest = 2.5;      // Zoom.
 constexpr double margin_x = 2 * tile, margin_top = 3 * tile, margin_bottom = 3 * tile;
-constexpr double reach = 3 * tile; // How far sprites come forward, so that slopes don't cut them.
+constexpr double reach = 3 * tile, reach_beside_models = 0.8 * tile; // How far sprites come forward, so that slopes don't cut them.
 constexpr int max_pages = 6;
 
 const double lean = std::sin(tilt), rise = std::cos(tilt);
@@ -28,6 +31,13 @@ struct Ray { double x, y, z; };
 struct Shelf { int page, y, height, x; };
 
 struct Standing { float left, top, right, bottom; Point corner; double scale; };
+
+// How a model was shown last, to move on from there.
+struct Motion { double heading{}; std::vector<float> parts; std::uint64_t serial{}; };
+
+struct Base { bool set{}; double x{}, y{}, z{}; double east[3]{}, south[3]{}, up[3]{}; };
+
+struct Deck { double x, y, z, length, width, slope; }; // In map pixels, except the slope.
 
 struct State {
     bool active{};
@@ -56,9 +66,15 @@ struct State {
     bool lies{};
     Point footing{};
     std::vector<Standing> standing, shown;
+    std::vector<Point> bodies, bodies_shown;
+    std::vector<Deck> decks, decks_shown;
+    std::unordered_map<const void*, Motion> motions;
+    std::chrono::steady_clock::time_point clock;
+    double seconds{}; // Since the last scene.
+    Base base;
 };
 State state;
-bool wanted = true;
+sdl_video::BattleView wanted = sdl_video::BattleView::Models;
 #ifdef _WIN32
 bool possible = false; // Its presenter has no scene renderer.
 #else
@@ -202,9 +218,9 @@ void add(Paint paint, int page, int count) {
     const int first = static_cast<int>(scene.vertices.size()) - count;
     if (!scene.batches.empty()) {
         auto& last = scene.batches.back();
-        if (last.paint == paint && last.page == page && paint != Paint::Ripple) { last.count += count; return; }
+        if (last.paint == paint && last.page == page && last.lies == state.lies && paint != Paint::Ripple) { last.count += count; return; }
     }
-    scene.batches.push_back({paint, page, first, count});
+    scene.batches.push_back({paint, state.lies, page, first, count});
 }
 
 Vertex vertex(const Spot& spot, double depth, double u, double v, double fog_x, double fog_y) {
@@ -222,9 +238,11 @@ void quad(const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d) {
 
 // -------------------------------------------------------------------- setup
 
-bool Wanted() noexcept { return wanted && possible; }
+sdl_video::BattleView Look() noexcept { return possible ? wanted : sdl_video::BattleView::Flat; }
+bool Wanted() noexcept { return Look() != sdl_video::BattleView::Flat; }
+bool ShowsModels() { return state.active && Look() == sdl_video::BattleView::Models && models::Available(); }
 void GiveUp() noexcept { possible = false; }
-void SetWanted(bool value) noexcept { wanted = value; }
+void SetLook(sdl_video::BattleView look) noexcept { wanted = look; }
 bool Active() noexcept { return state.active; }
 
 Size Configure(int width, int height, int scale) {
@@ -298,7 +316,7 @@ void Zoom(double steps, double x, double y) {
 
 void TerrainChanged() noexcept { state.terrain_changed = true; }
 
-double Height(double map_x, double map_y) {
+static double land(double map_x, double map_y) {
     const auto& terrain = state.terrain;
     if (terrain.heights.empty()) return 0;
     const int columns = terrain.columns * subdivisions, rows = terrain.rows * subdivisions;
@@ -307,6 +325,15 @@ double Height(double map_x, double map_y) {
     const auto* row = terrain.heights.data() + static_cast<std::size_t>(j) * (columns + 1) + i;
     const auto* below = row + columns + 1;
     return std::lerp(std::lerp<double>(row[0], row[1], x - i), std::lerp<double>(below[0], below[1], x - i), y - j) * tile;
+}
+
+// What crosses a bridge is on its deck.
+double Height(double map_x, double map_y) {
+    const double height = land(map_x, map_y);
+    for (const auto& deck : state.decks_shown)
+        if (std::abs(map_x - deck.x) < deck.length && std::abs(map_y - deck.y) < deck.width)
+            return std::max(height, deck.z + (map_x - deck.x) * deck.slope);
+    return height;
 }
 
 Spot Project(double map_x, double map_y, double height) {
@@ -373,8 +400,56 @@ void BeginScene() {
     scene.batches.clear();
     scene.fog.clear();
     scene.fog_width = scene.fog_height = 0;
+    scene.instances.clear();
+    scene.poses.clear();
     state.standing.clear();
+    state.bodies.clear();
+    state.decks.clear();
     state.lies = true;
+    const auto now = std::chrono::steady_clock::now();
+    state.seconds = std::min(0.25, std::chrono::duration<double>(now - state.clock).count());
+    state.clock = now;
+}
+
+// What the sun sees: all the camera does, with some room for what is just outside.
+static void light_scene(Scene& scene) {
+    constexpr double sun[3]{-0.582, -0.263, 0.770}; // From the top left, as in the game's pictures.
+    constexpr double room = 3, deep = 60;
+    const double flat = std::hypot(sun[0], sun[1]);
+    const double side[3]{-sun[1] / flat, sun[0] / flat, 0};
+    const double over[3]{sun[1] * side[2] - sun[2] * side[1], sun[2] * side[0] - sun[0] * side[2], sun[0] * side[1] - sun[1] * side[0]};
+    const auto dot = [](const double (&a)[3], double x, double y, double z) { return a[0] * x + a[1] * y + a[2] * z; };
+    Point corners[4];
+    Outline(corners);
+    const double z = state.level / tile;
+    double low[2]{1e9, 1e9}, high[2]{-1e9, -1e9};
+    for (const auto& corner : corners) {
+        const double at[2]{dot(side, corner.x / tile, corner.y / tile, z), dot(over, corner.x / tile, corner.y / tile, z)};
+        for (int i = 0; i < 2; ++i) { low[i] = std::min(low[i], at[i] - room); high[i] = std::max(high[i], at[i] + room); }
+    }
+    const double middle_depth = dot(sun, state.target.x / tile, state.target.y / tile, z);
+    // Whole steps, or shadows would shimmer as the camera moves.
+    double half[2], centre[2];
+    for (int i = 0; i < 2; ++i) {
+        half[i] = std::ceil(high[i] - low[i]) / 2;
+        const double texel = 2 * half[i] / shadow_side;
+        centre[i] = std::floor((high[i] + low[i]) / 2 / texel) * texel;
+    }
+    for (int column = 0; column < 3; ++column) {
+        scene.light[column * 4] = static_cast<float>(side[column] / half[0]);
+        scene.light[column * 4 + 1] = static_cast<float>(over[column] / half[1]);
+        scene.light[column * 4 + 2] = static_cast<float>(-sun[column] / deep);
+        scene.light[column * 4 + 3] = 0;
+        scene.sun[column] = static_cast<float>(sun[column]);
+    }
+    scene.light[12] = static_cast<float>(-centre[0] / half[0]);
+    scene.light[13] = static_cast<float>(-centre[1] / half[1]);
+    scene.light[14] = static_cast<float>(middle_depth / deep);
+    scene.light[15] = 1;
+    const auto eye = eye_ground();
+    scene.eye[0] = static_cast<float>(eye.x / tile);
+    scene.eye[1] = static_cast<float>(eye.y / tile);
+    scene.eye[2] = static_cast<float>(eye_height() / tile);
 }
 
 void FinishScene() {
@@ -405,8 +480,13 @@ void FinishScene() {
     scene.right = std::min(map_width(), scene.left + (state.box.width + 23) / 24 + 1);
     scene.bottom = std::min(map_height(), scene.top + (state.box.height + 23) / 24 + 1);
     scene.ripple_scale = static_cast<float>(state.scale * state.zoom);
+    scene.models = ShowsModels();
+    if (scene.models) light_scene(scene);
     state.finished = true;
     state.shown = state.standing;
+    state.bodies_shown = state.bodies;
+    state.decks_shown = state.decks;
+    std::erase_if(state.motions, [](const auto& motion) { return motion.second.serial + 30 < state.serial; });
 }
 
 void Commit() {
@@ -472,7 +552,7 @@ void Draw(Paint paint, const Slot& slot, double left, double top, double width, 
         const auto corner = [&](double x, double y) { return Spot{foot.x + (x - state.footing.x) * foot.scale, foot.y + (y - state.footing.y) * foot.scale, 1, 0}; };
         const auto a = corner(left, top), d = corner(left + width, top + height);
         if (d.x < 0 || d.y < 0 || a.x > state.width || a.y > state.height) return;
-        const double depth = foot.depth - reach, right = left + width, bottom = top + height;
+        const double depth = foot.depth - (ShowsModels() ? reach_beside_models : reach), right = left + width, bottom = top + height;
         quad(vertex(a, depth, u, v, left, top), vertex({d.x, a.y, 1, 0}, depth, u_end, v, right, top),
              vertex({a.x, d.y, 1, 0}, depth, u, v_end, left, bottom), vertex(d, depth, u_end, v_end, right, bottom));
         add(paint, slot.page, 6);
@@ -510,6 +590,105 @@ void DrawTurned(Paint paint, const Slot& slot, double left, double top, double w
             quad(a[0], a[1], a[columns + 1], a[columns + 2]);
         }
     add(paint, slot.page, columns * rows * 6);
+}
+
+bool Modelled(int map_x, int map_y) {
+    return std::ranges::any_of(state.bodies_shown, [&](const Point& body) { return std::abs(body.x - map_x) <= 4 && std::abs(body.y - map_y) <= 4; });
+}
+
+void Touch(double left, double top, double width, double height) {
+    if (!state.active) return;
+    const double origin_x = view_pixel_origin.x, origin_y = view_pixel_origin.y - top_bar;
+    const auto foot = Project(state.footing.x + origin_x, state.footing.y + origin_y);
+    const double x = foot.x + (left - state.footing.x) * foot.scale, y = foot.y + (top - state.footing.y) * foot.scale;
+    state.standing.push_back({static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width * foot.scale), static_cast<float>(y + height * foot.scale),
+                              {left + origin_x, top + origin_y}, foot.scale});
+}
+
+void Place(const Figure& figure) {
+    const auto& entry = *figure.entry;
+    if (!state.active || entry.role == models::Role::Nothing) return;
+    const bool attached = entry.role == models::Role::Attached && state.base.set;
+    if (!attached) state.base.set = false;
+    const auto frame = static_cast<std::size_t>(std::clamp<int>(figure.frame, 0, static_cast<int>(entry.poses.size()) - 1));
+    const auto* mesh = models::Shape(entry.model);
+    const std::size_t pose = entry.poses[frame];
+    if (!mesh || pose >= mesh->states.size()) return;
+    auto& base = state.base;
+    const double x = figure.x + view_pixel_origin.x, y = figure.y + view_pixel_origin.y - top_bar;
+    if (!attached) {
+        base = {true, x / tile, y / tile, Height(x, y) / tile, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        if (entry.follows) {
+            constexpr double span = 0.45 * tile;
+            const double slope_x = (Height(x + span, y) - Height(x - span, y)) / (2 * span), slope_y = (Height(x, y + span) - Height(x, y - span)) / (2 * span);
+            const double length = std::hypot(slope_x, slope_y, 1.0), along = std::hypot(1.0, slope_x);
+            const double up[3]{-slope_x / length, -slope_y / length, 1 / length}, east[3]{1 / along, 0, slope_x / along};
+            for (int i = 0; i < 3; ++i) {
+                base.up[i] = up[i];
+                base.east[i] = east[i];
+                base.south[i] = up[(i + 1) % 3] * east[(i + 2) % 3] - up[(i + 2) % 3] * east[(i + 1) % 3];
+            }
+        }
+        if (entry.deck[0] > 0) {
+            // A bridge lies from bank to bank.
+            const double length = entry.deck[0] * tile, width = entry.deck[1] * tile;
+            const auto bank = [&](double at) { return (land(at, y - width * 0.6) + land(at, y) + land(at, y + width * 0.6)) / 3; };
+            const double west = bank(x - length), east = bank(x + length), z = (west + east) / 2 + 0.05 * tile, slope = (east - west) / (2 * length);
+            const double along = std::hypot(1.0, slope);
+            state.decks.push_back({x, y, z, length, width, slope});
+            base.z = z / tile - entry.deck[2];
+            base.east[0] = 1 / along;
+            base.east[2] = slope / along;
+            base.up[0] = -slope / along;
+            base.up[2] = 1 / along;
+        }
+        state.bodies.push_back({x, y});
+    }
+    const auto spot = Project(base.x * tile, base.y * tile);
+    // What is outside can still throw a shadow into the picture.
+    const double radius = models::Get(entry.model).radius * tile * spot.scale, shadow = radius + 1.5 * tile * spot.scale;
+    if (spot.x < -shadow || spot.y < -shadow || spot.x > state.width + radius || spot.y > state.height + radius) return;
+
+    double heading = figure.heading, size = 1;
+    if (entry.role == models::Role::Scenery) {
+        // Always the same for one place on the map.
+        const auto place = static_cast<unsigned>(static_cast<int>(x) * 73856093) ^ static_cast<unsigned>(static_cast<int>(y) * 19349663);
+        heading = (place >> 4 & 1023U) * std::numbers::pi / 512;
+        size = 0.88 + (place >> 14 & 255U) * 0.24 / 255;
+    }
+    // The game's sprites turn and move in steps.
+    auto& motion = state.motions[figure.key];
+    const auto* wanted_parts = mesh->poses.data() + pose * mesh->parts * 12;
+    const auto count = static_cast<std::size_t>(mesh->parts) * 12;
+    if (!motion.serial || motion.parts.size() != count) {
+        motion.heading = heading;
+        motion.parts.assign(wanted_parts, wanted_parts + count);
+    } else {
+        motion.heading += std::remainder(heading - motion.heading, 2 * std::numbers::pi) * (1 - std::exp(-state.seconds * 11));
+        const auto part_step = static_cast<float>(1 - std::exp(-state.seconds * 16));
+        for (std::size_t i = 0; i < count; ++i) motion.parts[i] = std::lerp(motion.parts[i], wanted_parts[i], part_step);
+    }
+    motion.serial = state.serial + 1;
+
+    auto& scene = state.building;
+    auto instance = figure.look;
+    instance.model = entry.model;
+    instance.pose = scene.poses.size();
+    instance.seen = spot.x > -radius && spot.y > -radius;
+    instance.cut = mesh->states[pose].cut;
+    instance.burn = mesh->states[pose].burn;
+    scene.poses.insert(scene.poses.end(), motion.parts.begin(), motion.parts.end());
+    // A model faces south, and its y goes north.
+    const double turn = motion.heading + std::numbers::pi / 2, c = std::cos(turn) * size, s = std::sin(turn) * size;
+    const double origin[3]{base.x, base.y, base.z};
+    for (int i = 0; i < 3; ++i) {
+        auto* row = instance.matrix + i * 4;
+        row[0] = static_cast<float>(base.east[i] * c - base.south[i] * s);
+        row[1] = static_cast<float>(-base.east[i] * s - base.south[i] * c);
+        row[2] = static_cast<float>(base.up[i] * size);
+        row[3] = static_cast<float>(origin[i]);
+    }
+    scene.instances.push_back(instance);
 }
 
 void SetFog(int width, int height, const std::vector<std::uint8_t>& fog) {
