@@ -789,6 +789,17 @@ void Tactics_InitBaseSystem() {
     Event_ResetEvents();
     Font_ModuleInit();
     MLString_Init();
+    // Some installs keep the expansion's texts in a folder of their own and leave it to their launcher to copy
+    // them into place. Read them from there, before the base texts, so that the base texts win where both exist.
+    Utils_MakeFN(path, ::dk::tactics_save_state.messages_directory, original_data::str_005C5E88, original_data::str_005C5E84,
+                 ::dk::tactics_save_state.radar_palette, original_data::str_005C5E80);
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+        for (const auto* place : {"MlstrnEx\\addon\\MlstrnEx.cfg", "MlstrnEx.bak"}) {
+            char spare[MAX_PATH + 32]{};
+            std::snprintf(spare, sizeof(spare), "%s\\%s", ::dk::tactics_save_state.messages_directory, place);
+            if (MLString_Open(spare, 0, 1)) break;
+        }
+    }
     Utils_MakeFN(path, ::dk::tactics_save_state.messages_directory, original_data::str_005C5E7C, original_data::str_005C5E78,
                  ::dk::tactics_save_state.map_palette, original_data::str_005C5E74);
     MLString_Open(path, 0, 1);
