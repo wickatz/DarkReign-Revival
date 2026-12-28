@@ -18,6 +18,8 @@
 #include <array>
 #include <bit>
 #include <string_view>
+#include <unordered_set>
+#include <vector>
 
 namespace dk {
 namespace {
@@ -488,7 +490,7 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
 
     const bool lowest = layer == &display_layers()[0], low = lowest || layer == &display_layers()[1];
     const auto draw_series = [&](DISPLAY_ELEMENT* head) {
-        const bool upright = view3d::Active() && !lowest, modelled = view3d::ShowsModels();
+        const bool upright = view3d::Active() && !lowest, modelled = view3d::ShowsModels(), nature = view3d::ShowsNature();
         const auto foot = upright ? Sortdisp_Foot(head) : PATH_POINT{};
         for (auto* element = head; element; element = element->connected_next) {
             if (!(element->flags & visible_flag)) continue;
@@ -517,6 +519,7 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
             else view3d::Lie();
             if (modelled) {
                 const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name);
+                if (model && model->nature && !nature) model = nullptr;
                 // It has a real shadow. That of what flies is drawn beside it in 2D.
                 if (type == 2 && ((model && model->lift > 0) || view3d::Modelled(world_x, world_y))) continue;
                 if (model) {
@@ -551,6 +554,24 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
     } while (--remaining);
 }
 
+// Tells the view now and then what is on the map, so that its models are there before it is seen.
+void expect_models() {
+    static unsigned calls{};
+    if (!view3d::ShowsModels() || calls++ % 32 != 0) return;
+    std::unordered_set<const SPRITE*> sprites;
+    for (const auto& buckets : display_layers())
+        for (unsigned i = 0; i < bucket_count; ++i)
+            for (const auto* element = buckets[i]; element; element = element->next)
+                if (element->sprite) sprites.insert(element->sprite);
+    std::vector<int> expected;
+    for (const auto* sprite : sprites) {
+        const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name);
+        if (model && model->role != models::Role::Nothing && (view3d::ShowsNature() || !model->nature)) expected.push_back(model->model);
+    }
+    std::ranges::sort(expected);
+    view3d::Expect(std::move(expected));
+}
+
 } // namespace
 
 const std::uint8_t* Sortdisp_GetPalette(const DISPLAY_ELEMENT* element) {
@@ -569,6 +590,7 @@ void Sortdisp_DisplayList(DISPLAY_ELEMENT** const* layer) {
 void Sortdisp_DisplayLists() {
     ::dk::PhaseEff_Draw();
     refresh_tall_foliage_cache();
+    expect_models();
     auto& layers = display_layers();
     display_list(&layers[0]);
     ::dk::Swaves_Draw();

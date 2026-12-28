@@ -79,6 +79,7 @@ struct Instance {
     float team[3]{};      // The player's colour.
     float tint[12]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; // Three rows, for the finished colour.
     float opacity = 1;
+    bool nature{};        // One of many trees or rocks.
     bool seen{};          // False when only its shadow is in the picture.
     float cut{}, burn{};  // See models::State.
 };
@@ -100,6 +101,7 @@ struct Scene {
     float eye[3]{};
     std::vector<Instance> instances;
     std::vector<float> poses;
+    std::vector<int> expected; // Models that may soon be seen.
 };
 
 // The ground as a grid of heights in tiles, `subdivisions` steps to the tile.
@@ -114,6 +116,7 @@ const Terrain& Ground() noexcept;
 std::vector<Patch>& Patches() noexcept; // Pictures for the pages, until they are uploaded.
 
 // Where the next sprites belong. x, y: their footing, in the pixels of the game's view.
+void Expect(std::vector<int>&& models); // What is on the map, in view or not.
 void Stand(int x, int y);
 void Lie();
 
@@ -137,6 +140,7 @@ struct Figure {
     Instance look;     // Its colours.
 };
 bool ShowsModels();
+bool ShowsNature(); // Also those of trees and rocks.
 void Place(const Figure& figure);
 void Touch(double left, double top, double width, double height); // The mouse finds it here, for Pick.
 bool Modelled(int map_x, int map_y); // A model with its own shadow stood here a moment ago.

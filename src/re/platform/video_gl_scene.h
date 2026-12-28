@@ -1,9 +1,12 @@
 #pragma once
 
 #include "platform/video_gl.h"
+#include "render/models.h"
 #include "render/view3d.h"
 
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace dk::video_gl {
 
@@ -27,18 +30,35 @@ private:
     void DrawBatches(const view3d::Scene& scene, bool lying);
     void DrawShadows(const view3d::Scene& scene);
     void DrawModels(const view3d::Scene& scene);
-    struct Shape { unsigned vertices{}, indices{}; int count{}, parts{}; unsigned textures[3]{}; bool missing{}; };
+    struct Shape {
+        unsigned vertices{}, indices{};
+        int count{}, parts{}, copies{}; // Indices for each of its copies, which take their place from u_parts.
+        unsigned textures[3]{};
+        bool missing{}, ready{};
+        std::unique_ptr<models::Skins> skins; // Until they are uploaded.
+    };
+    // Where a program for models has its uniforms and attributes.
+    struct Places { int parts{}, model{}, state{}, copied{}, team{}, tint{}, attributes[3]{}; };
+    // One draw of a shape: a single instance, or the matrices of many that differ in nothing else.
+    struct Crowd { const Shape* shape{}; std::vector<float> rows; };
     const Shape* FindShape(int model);
+    bool AddTexture(Shape& shape, int model);
+    void Gather(const view3d::Scene& scene, bool seen_only);
+    void DrawCrowds(const Places& places, bool textured);
+    static bool Plain(const view3d::Instance& instance);
     void ReleaseShapes();
-    void LeaveShapes(unsigned program);
-    void BindShape(const Shape& shape, unsigned program, const view3d::Scene& scene, const view3d::Instance& instance);
+    void LeaveShapes(const Places& places);
+    void BindBuffers(const Shape& shape, const Places& places);
+    void BindShape(const Shape& shape, const Places& places, const view3d::Scene& scene, const view3d::Instance& instance);
 
     struct Program { unsigned id{}; };
     GlesFunctions& api_;
     bool prepared_{}, failed_{};
     Program ground_, picture_, light_, ripple_, copy_, model_, shadow_;
+    Places model_places_, shadow_places_;
     std::unordered_map<int, Shape> shapes_;
-    bool wait_{}, added_{}; // Whether new models may hold up this picture, and whether it has got one.
+    std::unordered_map<int, Crowd> crowds_;
+    bool wait_{}, added_{}; // Whether new models may hold up this picture, and whether it has got a part of one.
     std::unordered_map<std::uint64_t, unsigned> model_textures_;
     unsigned shadow_target_{}, shadow_map_{}, shadow_depth_{};
     unsigned target_{}, color_{}, depth_{}, behind_{};

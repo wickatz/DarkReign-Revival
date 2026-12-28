@@ -85,6 +85,7 @@ Catalogue read_catalogue() {
         entry.follows = (ways & 1U) != 0;
         entry.steps = (ways & 2U) != 0;
         entry.north = (ways & 4U) != 0;
+        entry.nature = (ways & 8U) != 0;
         in.Get(entry.deck, 3);
         entry.still_from = in.Get<std::uint32_t>();
         entry.still_heading = in.Get<float>();
@@ -147,6 +148,8 @@ static bool read_mesh(int model, Mesh& mesh) {
 }
 
 const Mesh* Shape(int model) {
+    static std::mutex mutex; // The game and the picture may ask from different threads.
+    const std::lock_guard lock(mutex);
     static std::unordered_map<int, Mesh> meshes;
     const auto [at, added] = meshes.try_emplace(model);
     if (added && !read_mesh(model, at->second)) at->second = {};

@@ -63,10 +63,21 @@ inline constexpr Position CenterPosition(Position origin, Resolution area, Resol
 }
 
 // The battlefield as it was, or as a landscape with flat pictures on it, or with models
-// where there are any. Both need the full-colour pictures.
-enum class BattleView { Flat, Ground, Models };
+// where there are any, for everything or for all but trees and rocks. All but the first
+// need the full-colour pictures. The numbers are kept in the settings.
+enum class BattleView { Flat, Ground, Models, Units };
 inline constexpr BattleView NextBattleView(BattleView view, bool forward = true) {
-    return static_cast<BattleView>((static_cast<int>(view) + (forward ? 1 : 2)) % 3);
+    using enum BattleView;
+    switch (view) {
+    case Flat: return forward ? Ground : Models;
+    case Ground: return forward ? Units : Flat;
+    case Units: return forward ? Models : Ground;
+    default: return forward ? Flat : Units;
+    }
+}
+inline constexpr const char* BattleViewName(BattleView view) {
+    using enum BattleView;
+    return view == Flat ? "2D" : view == Ground ? "3D MAP" : view == Units ? "3D, 2D TREES" : "3D";
 }
 
 struct DisplaySettings {

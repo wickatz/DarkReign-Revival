@@ -501,7 +501,7 @@ void draw_settings() {
             const int size = sdl_video::FitUiScale(choice.ui_scale, choice.resolution);
             std::snprintf(value, sizeof value, choice.ui_scale ? "%d%%" : "AUTO (%d%%)", size);
         } else if (row == view_row) {
-            draw_row(row, display[row], choice.view == sdl_video::BattleView::Flat ? "2D" : choice.view == sdl_video::BattleView::Ground ? "3D MAP" : "3D", colors);
+            draw_row(row, display[row], sdl_video::BattleViewName(choice.view), colors);
             continue;
         } else if (row == scale_row) {
             std::snprintf(value, sizeof value, "%dx", choice.scale);

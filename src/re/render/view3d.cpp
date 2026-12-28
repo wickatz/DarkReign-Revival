@@ -69,6 +69,7 @@ struct State {
     Point footing{};
     std::vector<Standing> standing, shown;
     std::vector<Body> bodies, bodies_shown;
+    std::vector<int> expected;
     std::vector<Deck> decks, decks_shown;
     std::unordered_map<const void*, Motion> motions;
     std::chrono::steady_clock::time_point clock;
@@ -242,7 +243,8 @@ void quad(const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d) {
 
 sdl_video::BattleView Look() noexcept { return possible ? wanted : sdl_video::BattleView::Flat; }
 bool Wanted() noexcept { return Look() != sdl_video::BattleView::Flat; }
-bool ShowsModels() { return state.active && Look() == sdl_video::BattleView::Models && models::Available(); }
+bool ShowsModels() { return state.active && Look() >= sdl_video::BattleView::Models && models::Available(); }
+bool ShowsNature() { return ShowsModels() && Look() == sdl_video::BattleView::Models; }
 void GiveUp() noexcept { possible = false; }
 void SetLook(sdl_video::BattleView look) noexcept { wanted = look; }
 bool Active() noexcept { return state.active; }
@@ -494,6 +496,7 @@ void FinishScene() {
     scene.bottom = std::min(map_height(), scene.top + (state.box.height + 23) / 24 + 1);
     scene.ripple_scale = static_cast<float>(state.scale * state.zoom);
     scene.models = ShowsModels();
+    scene.expected = state.expected;
     if (scene.models) light_scene(scene);
     state.finished = true;
     state.shown = state.standing;
@@ -511,6 +514,8 @@ void Commit() {
 const Scene& Current() noexcept { return state.current; }
 const Terrain& Ground() noexcept { return state.terrain; }
 std::vector<Patch>& Patches() noexcept { return state.patches; }
+
+void Expect(std::vector<int>&& models) { state.expected = std::move(models); }
 
 void Stand(int x, int y) {
     state.lies = false;
@@ -703,6 +708,7 @@ void Place(const Figure& figure) {
     auto& scene = state.building;
     auto instance = figure.look;
     instance.model = entry.model;
+    instance.nature = entry.nature && mesh->parts == 1;
     instance.pose = scene.poses.size();
     instance.seen = spot.x > -radius && spot.y > -radius;
     instance.cut = mesh->states[pose].cut;

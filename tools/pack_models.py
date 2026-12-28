@@ -19,7 +19,8 @@ A sprite in NAME.json has name (without .spr), role (nothing, body, attached or
 scenery), anchor (the middle of the model in the sprite, in its pixels), follows
 (leans with the ground), steps (goes from pose to pose at once), deck (of a bridge:
 half its size from west to east and from north to south, and how high its deck is),
-north (the bridge is crossed from north to south), frames (the pose of each frame; 255 shows nothing), and
+north (the bridge is crossed from north to south), nature (trees, rocks and the like, which
+players can keep as pictures), frames (the pose of each frame; 255 shows nothing), and
 optionally terrain (the only kind of map it is for; without it, all that have no
 model of their own), fixed_from and fixed_heading
 (from this frame on it is always drawn at this heading, in degrees), lift (how high
@@ -85,7 +86,7 @@ def main():
             frames = bytes(sprite["frames"])
             sprites[sprite["name"].lower(), sprite.get("terrain", "")] = b"".join((
                 text(sprite["name"]),
-                struct.pack("<Ii2fI3fIf", ROLES[sprite["role"]], index, *sprite["anchor"], bool(sprite.get("follows")) + 2 * bool(sprite.get("steps")) + 4 * bool(sprite.get("north")),
+                struct.pack("<Ii2fI3fIf", ROLES[sprite["role"]], index, *sprite["anchor"], bool(sprite.get("follows")) + 2 * bool(sprite.get("steps")) + 4 * bool(sprite.get("north")) + 8 * bool(sprite.get("nature")),
                             *sprite.get("deck", (0, 0, 0)), sprite.get("fixed_from", NEVER), sprite.get("fixed_heading", 0)),
                 struct.pack("<3f", sprite.get("lift", 0), *sprite.get("mount", (0, 0))),
                 text(sprite.get("terrain", "")), struct.pack("<I", len(frames)), frames))

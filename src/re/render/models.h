@@ -51,6 +51,7 @@ struct Entry {
     bool follows{};               // Leans with the ground.
     bool steps{};                 // Goes from pose to pose at once, for what spins.
     float deck[3]{};              // Of a bridge: half its size across and down the map, and how high its deck is.
+    bool nature{};                // Trees, rocks and the like, which can stay pictures by themselves.
     bool north{};                 // The bridge is crossed from north to south, not from west to east.
     std::uint32_t still_from{};   // From this frame on the sprite is drawn in one heading only,
     float still_heading{};        // in degrees anticlockwise from east.

@@ -95,6 +95,7 @@ constexpr const char* model_vertex =
     "attribute float a_part;\n"
     "uniform vec4 u_parts[48];\n"
     "uniform vec4 u_model[3];\n"
+    "uniform float u_copied;\n" // 1 when the parts are copies of a whole model.
     "uniform mat4 u_matrix, u_light;\n"
     "varying vec2 v_uv;\n"
     "varying vec3 v_world, v_sun, v_turn_x, v_turn_y, v_turn_z;\n"
@@ -109,7 +110,7 @@ constexpr const char* model_vertex =
     "    v_turn_z = px.xyz * u_model[2].x + py.xyz * u_model[2].y + pz.xyz * u_model[2].z;\n"
     "    v_uv = a_uv;\n"
     "    v_world = world;\n"
-    "    v_height = local.z;\n"
+    "    v_height = mix(local.z, a_position.z, u_copied);\n"
     "    v_sun = (u_light * vec4(world, 1.0)).xyz;\n"
     "    gl_Position = u_matrix * vec4(world, 1.0);\n"
     "}\n";
@@ -312,6 +313,15 @@ bool SceneRenderer::Prepare() {
     units(ripple_, {"u_picture", "u_behind"});
     units(copy_, {"u_picture"});
     units(model_, {"u_color", "u_surface", "u_normal", "u_fog", "u_shadow"});
+    const auto places = [&](unsigned id) {
+        const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(id, name); };
+        Places out{uniform("u_parts"), uniform("u_model"), uniform("u_state"), uniform("u_copied"), uniform("u_team"), uniform("u_tint"), {}};
+        int i = 0;
+        for (const auto* name : {"a_position", "a_uv", "a_part"}) out.attributes[i++] = api_.glGetAttribLocation(id, name);
+        return out;
+    };
+    model_places_ = places(model_.id);
+    shadow_places_ = places(shadow_.id);
     std::vector<std::uint16_t> indices;
     indices.reserve(static_cast<std::size_t>(chunk_side) * chunk_side * 6);
     for (int y = 0; y < chunk_side; ++y)
@@ -526,63 +536,138 @@ void SceneRenderer::DrawBatches(const view3d::Scene& scene, bool lying) {
     api_.glDisable(GL_BLEND);
 }
 
-const SceneRenderer::Shape* SceneRenderer::FindShape(int model) {
-    auto& shape = shapes_[model];
-    if (shape.count) return &shape;
-    if (shape.missing) return nullptr;
-    // One new model for each picture is little enough not to be noticed.
-    if (!wait_ && added_) return nullptr;
-    const auto* mesh = models::Shape(model);
-    if (!mesh) { shape.missing = true; return nullptr; }
-    const auto skins = models::TakeSkins(model, wait_);
-    if (!skins) return nullptr;
-    added_ = true;
+// Uploads the next of a model's textures. False when it has them all.
+bool SceneRenderer::AddTexture(Shape& shape, int model) {
     const auto& source = models::Get(model);
     const std::uint64_t pictures[]{source.color, source.surface, source.normal};
     for (int i = 0; i < 3; ++i) {
+        if (shape.textures[i]) continue;
         auto& texture = model_textures_[pictures[i]];
-        if (!texture) {
-            auto skin = std::move((*skins)[i]);
-            if (!skin.width) skin = {1, 1, {128, 128, 255}};
-            texture = new_texture(api_, GL_RGB, 1, 1);
-            api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            api_.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, skin.width, skin.height, 0, GL_RGB, GL_UNSIGNED_BYTE, skin.rgb.data());
-            api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            if (!(skin.width & (skin.width - 1)) && !(skin.height & (skin.height - 1))) {
-                api_.glGenerateMipmap(GL_TEXTURE_2D);
-                api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            }
-        }
         shape.textures[i] = texture;
+        if (texture) continue;
+        auto skin = std::move((*shape.skins)[i]);
+        if (!skin.width) skin = {1, 1, {128, 128, 255}};
+        texture = shape.textures[i] = new_texture(api_, GL_RGB, 1, 1);
+        api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        api_.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, skin.width, skin.height, 0, GL_RGB, GL_UNSIGNED_BYTE, skin.rgb.data());
+        api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        if (!(skin.width & (skin.width - 1)) && !(skin.height & (skin.height - 1))) {
+            api_.glGenerateMipmap(GL_TEXTURE_2D);
+            api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        }
+        return true;
+    }
+    return false;
+}
+
+const SceneRenderer::Shape* SceneRenderer::FindShape(int model) {
+    auto& shape = shapes_[model];
+    if (shape.ready) return &shape;
+    if (shape.missing) return nullptr;
+    // One texture for each picture is little enough not to be noticed.
+    if (!wait_ && added_) return nullptr;
+    const auto* mesh = models::Shape(model);
+    if (!mesh) { shape.missing = true; return nullptr; }
+    if (!shape.skins) shape.skins = models::TakeSkins(model, wait_);
+    if (!shape.skins) return nullptr;
+    added_ = true;
+    while (AddTexture(shape, model)) if (!wait_) return nullptr;
+    shape.skins.reset();
+    // As many copies as one draw can place.
+    const auto points = mesh->vertices.size();
+    shape.parts = mesh->parts;
+    shape.count = static_cast<int>(mesh->indices.size());
+    shape.copies = mesh->parts > 1 ? 1 : std::clamp(static_cast<int>(65535 / points), 1, models::max_parts);
+    auto vertices = mesh->vertices;
+    auto indices = mesh->indices;
+    for (int copy = 1; copy < shape.copies; ++copy) {
+        for (auto vertex : mesh->vertices) {
+            vertex.part = static_cast<float>(copy);
+            vertices.push_back(vertex);
+        }
+        for (const auto index : mesh->indices) indices.push_back(static_cast<std::uint16_t>(index + copy * points));
     }
     api_.glGenBuffers(1, &shape.vertices);
     api_.glBindBuffer(GL_ARRAY_BUFFER, shape.vertices);
-    api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh->vertices.size() * sizeof(models::Vertex)), mesh->vertices.data(), GL_STATIC_DRAW);
+    api_.glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices.size() * sizeof(models::Vertex)), vertices.data(), GL_STATIC_DRAW);
     api_.glGenBuffers(1, &shape.indices);
     api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, shape.indices);
-    api_.glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh->indices.size() * 2), mesh->indices.data(), GL_STATIC_DRAW);
-    shape.parts = mesh->parts;
-    shape.count = static_cast<int>(mesh->indices.size());
+    api_.glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(indices.size() * 2), indices.data(), GL_STATIC_DRAW);
+    shape.ready = true;
     return &shape;
 }
 
-// Everything that differs between instances. The program and its attributes are in use.
-void SceneRenderer::BindShape(const Shape& shape, unsigned program, const view3d::Scene& scene, const view3d::Instance& instance) {
-    const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(program, name); };
-    api_.glUniform4fv(uniform("u_parts"), shape.parts * 3, scene.poses.data() + instance.pose);
-    api_.glUniform4fv(uniform("u_model"), 3, instance.matrix);
-    const float state[]{instance.opacity, instance.cut, instance.burn};
-    api_.glUniform3fv(uniform("u_state"), 1, state);
+void SceneRenderer::BindBuffers(const Shape& shape, const Places& places) {
     api_.glBindBuffer(GL_ARRAY_BUFFER, shape.vertices);
     api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, shape.indices);
-    constexpr const char* names[]{"a_position", "a_uv", "a_part"};
     constexpr std::size_t offsets[]{offsetof(models::Vertex, x), offsetof(models::Vertex, u), offsetof(models::Vertex, part)};
     constexpr int sizes[]{3, 2, 1};
     for (int i = 0; i < 3; ++i) {
-        const auto place = api_.glGetAttribLocation(program, names[i]);
+        const auto place = places.attributes[i];
         if (place < 0) continue;
         api_.glEnableVertexAttribArray(static_cast<GLuint>(place));
         api_.glVertexAttribPointer(static_cast<GLuint>(place), sizes[i], GL_FLOAT, GL_FALSE, sizeof(models::Vertex), reinterpret_cast<const void*>(offsets[i]));
+    }
+}
+
+// Everything that differs between instances. The program and its attributes are in use.
+void SceneRenderer::BindShape(const Shape& shape, const Places& places, const view3d::Scene& scene, const view3d::Instance& instance) {
+    api_.glUniform4fv(places.parts, shape.parts * 3, scene.poses.data() + instance.pose);
+    api_.glUniform4fv(places.model, 3, instance.matrix);
+    const float state[]{instance.opacity, instance.cut, instance.burn};
+    api_.glUniform3fv(places.state, 1, state);
+    api_.glUniform1f(places.copied, 0);
+    BindBuffers(shape, places);
+}
+
+// Whether nothing but its place tells it from others of its model.
+bool SceneRenderer::Plain(const view3d::Instance& instance) {
+    constexpr view3d::Instance plain{};
+    return instance.nature && instance.opacity == 1 && instance.burn == 0 && instance.cut > 50 && std::ranges::equal(instance.tint, plain.tint);
+}
+
+// Trees and rocks are many, so those of one model are drawn together.
+void SceneRenderer::Gather(const view3d::Scene& scene, bool seen_only) {
+    for (auto& [model, crowd] : crowds_) crowd.rows.clear();
+    for (const auto& instance : scene.instances) {
+        if (!Plain(instance) || (seen_only && !instance.seen)) continue;
+        const auto* shape = FindShape(instance.model);
+        if (!shape) continue;
+        auto& crowd = crowds_[instance.model];
+        crowd.shape = shape;
+        const auto* pose = scene.poses.data() + instance.pose;
+        for (int row = 0; row < 3; ++row) {
+            const auto* m = instance.matrix + row * 4;
+            for (int column = 0; column < 4; ++column)
+                crowd.rows.push_back(m[0] * pose[column] + m[1] * pose[4 + column] + m[2] * pose[8 + column] + (column == 3 ? m[3] : 0));
+        }
+    }
+}
+
+void SceneRenderer::DrawCrowds(const Places& places, bool textured) {
+    constexpr view3d::Instance plain{};
+    constexpr float whole[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, state[]{1, 1000, 0};
+    api_.glUniform4fv(places.model, 3, whole);
+    api_.glUniform3fv(places.state, 1, state);
+    api_.glUniform1f(places.copied, 1);
+    if (textured) {
+        api_.glUniform3fv(places.team, 1, plain.team);
+        api_.glUniform4fv(places.tint, 3, plain.tint);
+    }
+    for (const auto& [model, crowd] : crowds_) {
+        if (crowd.rows.empty()) continue;
+        const auto& shape = *crowd.shape;
+        for (int i = 0; textured && i < 3; ++i) {
+            api_.glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
+            api_.glBindTexture(GL_TEXTURE_2D, shape.textures[i]);
+        }
+        BindBuffers(shape, places);
+        const int many = static_cast<int>(crowd.rows.size() / 12);
+        for (int first = 0; first < many; first += shape.copies) {
+            const int copies = std::min(shape.copies, many - first);
+            api_.glUniform4fv(places.parts, copies * 3, crowd.rows.data() + static_cast<std::size_t>(first) * 12);
+            api_.glDrawElements(GL_TRIANGLES, shape.count * copies, GL_UNSIGNED_SHORT, nullptr);
+        }
     }
 }
 
@@ -610,18 +695,20 @@ void SceneRenderer::DrawShadows(const view3d::Scene& scene) {
     api_.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     api_.glUseProgram(shadow_.id);
     api_.glUniformMatrix4fv(api_.glGetUniformLocation(shadow_.id, "u_matrix"), 1, GL_FALSE, scene.light);
+    Gather(scene, false);
+    DrawCrowds(shadow_places_, false);
     for (const auto& instance : scene.instances) {
+        if (instance.opacity < 1 || Plain(instance)) continue;
         const auto* shape = FindShape(instance.model);
-        if (!shape || instance.opacity < 1) continue;
-        BindShape(*shape, shadow_.id, scene, instance);
+        if (!shape) continue;
+        BindShape(*shape, shadow_places_, scene, instance);
         api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
     }
-    LeaveShapes(shadow_.id);
+    LeaveShapes(shadow_places_);
 }
 
-void SceneRenderer::LeaveShapes(unsigned program) {
-    for (const auto* name : {"a_position", "a_uv", "a_part"})
-        if (const auto place = api_.glGetAttribLocation(program, name); place >= 0) api_.glDisableVertexAttribArray(static_cast<GLuint>(place));
+void SceneRenderer::LeaveShapes(const Places& places) {
+    for (const auto place : places.attributes) if (place >= 0) api_.glDisableVertexAttribArray(static_cast<GLuint>(place));
     api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 }
 
@@ -644,18 +731,20 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
     api_.glDepthMask(GL_TRUE);
     api_.glEnable(GL_BLEND);
     api_.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    Gather(scene, true);
+    DrawCrowds(model_places_, true);
     for (const bool see_through : {false, true}) {
         for (const auto& instance : scene.instances) {
-            if (!instance.seen || (instance.opacity < 1) != see_through) continue;
+            if (!instance.seen || (instance.opacity < 1) != see_through || Plain(instance)) continue;
             const auto* shape = FindShape(instance.model);
             if (!shape) continue;
             for (int i = 0; i < 3; ++i) {
                 api_.glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
                 api_.glBindTexture(GL_TEXTURE_2D, shape->textures[i]);
             }
-            BindShape(*shape, id, scene, instance);
-            api_.glUniform3fv(uniform("u_team"), 1, instance.team);
-            api_.glUniform4fv(uniform("u_tint"), 3, instance.tint);
+            BindShape(*shape, model_places_, scene, instance);
+            api_.glUniform3fv(model_places_.team, 1, instance.team);
+            api_.glUniform4fv(model_places_.tint, 3, instance.tint);
             if (see_through) { // Only its nearest side is seen, not what is inside.
                 api_.glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
                 api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
@@ -664,7 +753,7 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
             api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
         }
     }
-    LeaveShapes(id);
+    LeaveShapes(model_places_);
     api_.glDisable(GL_BLEND);
     api_.glDepthMask(GL_FALSE);
     api_.glActiveTexture(GL_TEXTURE0);
@@ -697,6 +786,7 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
         DrawBatches(scene, true); // What lies on the ground is below everything else.
         if (scene.models) DrawModels(scene);
         DrawBatches(scene, false);
+        for (const int model : scene.expected) if (!added_ && !wait_) FindShape(model);
         api_.glDisable(GL_DEPTH_TEST);
         api_.glDepthMask(GL_TRUE);
         api_.glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -728,6 +818,7 @@ void SceneRenderer::ReleaseShapes() {
         for (const auto buffer : {shape.vertices, shape.indices}) if (buffer) api_.glDeleteBuffers(1, &buffer);
     for (const auto& [key, texture] : model_textures_) if (texture) api_.glDeleteTextures(1, &texture);
     shapes_.clear();
+    crowds_.clear();
     model_textures_.clear();
 }
 

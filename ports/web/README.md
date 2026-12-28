@@ -23,4 +23,4 @@ cp ports/web/index.html ports/web/serve.py artifacts/web/
 
 It needs a current version of Chrome or Edge. Saved games and maps are kept in that browser; clearing the site's data deletes them. Multiplayer is not available.
 
-With the higher-resolution pictures installed, the battlefield is shown in three dimensions. The mouse wheel zooms, and F4 goes through the three looks: the original flat view, a 3D map with the original pictures on it, and 3D with the models in `dark/upscaled/models.hd`.
+With the higher-resolution pictures installed, the battlefield is shown in three dimensions. The mouse wheel zooms, and F4 goes through the four looks: the original flat view, a 3D map with the original pictures on it, the same with models for units and buildings but not for trees and rocks, and models for everything. The models are in `dark/upscaled/models.hd`.
