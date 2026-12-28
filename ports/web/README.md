@@ -22,3 +22,5 @@ cp ports/web/index.html ports/web/serve.py artifacts/web/
 2. Press **Choose game folder** and pick the folder with `DKREIGN.EXE` in it.
 
 It needs a current version of Chrome or Edge. Saved games and maps are kept in that browser; clearing the site's data deletes them. Multiplayer is not available.
+
+With the higher-resolution pictures installed, the battlefield is shown in three dimensions. The mouse wheel zooms and F4 switches between 3D and the original flat view.
