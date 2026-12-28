@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,7 +52,7 @@ struct Entry {
     float deck[3]{};              // Of a bridge: half its length and width, and how high its deck is.
     std::uint32_t still_from{};   // From this frame on the sprite is drawn in one heading only,
     float still_heading{};        // in degrees anticlockwise from east.
-    std::string terrain;          // The only kind of map it is for, or empty.
+    std::string terrain;          // The only kind of map it is for, or empty for all others.
     std::vector<std::uint8_t> poses; // For each frame. 255: nothing is shown.
 };
 
@@ -60,7 +62,15 @@ const Entry* Find(std::string_view sprite, std::string_view terrain);
 int Count();
 const Model& Get(int model);
 const Mesh* Shape(int model); // Kept. Null when it can't be read.
-// Colours, or 0 when missing. surface: team colour, roughness and metal. normal: in the model's own directions.
-bool Load(std::uint64_t picture, int& width, int& height, std::vector<std::uint8_t>& rgb);
+
+// Colours; surface: team colour, roughness and metal; normals in the model's own directions.
+struct Skin {
+    int width{}, height{}; // 0 when it can't be read.
+    std::vector<std::uint8_t> rgb;
+};
+using Skins = std::array<Skin, 3>;
+// Unpacking a model's skins takes long enough to notice, so it happens beside the game. Null until
+// they are there, unless it may wait. They are handed out once.
+std::unique_ptr<Skins> TakeSkins(int model, bool wait);
 
 } // namespace dk::models

@@ -34,6 +34,8 @@
 #include "audio/gamemsg.h"
 #include "sim/gameplay_layout.h"
 #include "render/graph.h"
+#include "render/hd_battle.h"
+#include "render/models.h"
 #include "ui/igievnt.h"
 #include "ui/igizone.h"
 #include "sim/iterate.h"
@@ -2102,7 +2104,11 @@ void IGI_DisplayBuildingPreview() {
     const int y = add(sub(mul(sub(tile_y, tile_view_y()), 24), ::dk::view_subtile_offset.y), 44);
     auto* status = ::dk::building_placement_status;
     Build_CanUnitBuildHere(::dk::igi_shared.first_unit, &type, add(tile_x, 1), add(tile_y, 1), status);
-    for (int i = 0; i < 2; ++i) {
+    const auto* body = type.overlay_sprites[0];
+    const auto* model = view3d::ShowsModels() ? models::Find(Sprite_Name(body), ::dk::scenario_paths.terrain_name) : nullptr;
+    if (model && model->role == models::Role::Body) hd_battle::Preview(*model, body, 1, x, y, team_palette(local_team()));
+    else model = nullptr;
+    for (int i = 0; i < 2 && !model; ++i) {
         const auto* sprite = type.overlay_sprites[i];
         const int encoding = Sprite_Caps(sprite);
         const auto* palette = team_palette(local_team());

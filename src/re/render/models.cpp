@@ -3,8 +3,12 @@
 #include "render/hd_art.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace dk::models {
@@ -52,7 +56,7 @@ private:
 
 struct Catalogue {
     std::vector<Model> models;
-    std::unordered_map<std::string, Entry> entries;
+    std::unordered_multimap<std::string, Entry> entries;
 };
 
 Catalogue read_catalogue() {
@@ -111,10 +115,14 @@ const Entry* Find(std::string_view sprite, std::string_view terrain) {
     if (const auto slash = sprite.find_last_of("\\/:"); slash != std::string_view::npos) sprite.remove_prefix(slash + 1);
     if (const auto dot = sprite.find('.'); dot != std::string_view::npos) sprite = sprite.substr(0, dot);
     const auto& entries = catalogue().entries;
-    const auto found = entries.find(lower(sprite));
-    if (found == entries.end()) return nullptr;
-    const auto& entry = found->second;
-    return entry.terrain.empty() || entry.terrain == lower(terrain) ? &entry : nullptr;
+    const auto kind = lower(terrain);
+    const Entry* any{};
+    const auto [first, last] = entries.equal_range(lower(sprite));
+    for (auto i = first; i != last; ++i) {
+        if (i->second.terrain == kind) return &i->second;
+        if (i->second.terrain.empty()) any = &i->second;
+    }
+    return any;
 }
 
 int Count() { return static_cast<int>(catalogue().models.size()); }
@@ -140,13 +148,74 @@ const Mesh* Shape(int model) {
     return at->second.vertices.empty() ? nullptr : &at->second;
 }
 
-bool Load(std::uint64_t picture, int& width, int& height, std::vector<std::uint8_t>& rgb) {
-    hd_art::Picture decoded;
-    if (!pack().Load(picture, decoded)) return false;
-    width = decoded.width;
-    height = decoded.height;
-    rgb = std::move(decoded.rgb);
-    return true;
+namespace {
+
+std::unique_ptr<Skins> unpack(hd_art::Pack& from, const Model& model) {
+    auto skins = std::make_unique<Skins>();
+    const std::uint64_t keys[]{model.color, model.surface, model.normal};
+    for (std::size_t i = 0; i < skins->size(); ++i) {
+        hd_art::Picture picture;
+        if (from.Load(keys[i], picture)) (*skins)[i] = {picture.width, picture.height, std::move(picture.rgb)};
+    }
+    return skins;
+}
+
+// Unpacks one model after the other. It reads the file by itself.
+class Unpacker {
+public:
+    ~Unpacker() {
+        {
+            const std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_one();
+        if (thread_.joinable()) thread_.join();
+    }
+    std::unique_ptr<Skins> Take(int model) {
+        const std::lock_guard lock(mutex_);
+        const auto [at, added] = skins_.try_emplace(model);
+        if (!added) {
+            if (!at->second) return {};
+            auto skins = std::move(at->second);
+            skins_.erase(at);
+            return skins;
+        }
+        waiting_.push_back(model);
+        if (!thread_.joinable()) thread_ = std::thread([this] { Work(); });
+        wake_.notify_one();
+        return {};
+    }
+
+private:
+    void Work() {
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [this] { return stop_ || !waiting_.empty(); });
+            if (stop_) return;
+            const int model = waiting_.front();
+            waiting_.pop_front();
+            lock.unlock();
+            auto skins = unpack(pack_, Get(model));
+            lock.lock();
+            skins_[model] = std::move(skins);
+        }
+    }
+
+    hd_art::Pack pack_{"models.hd"};
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<int> waiting_;
+    std::unordered_map<int, std::unique_ptr<Skins>> skins_; // Empty while it is being unpacked.
+    bool stop_{};
+    std::thread thread_;
+};
+
+} // namespace
+
+std::unique_ptr<Skins> TakeSkins(int model, bool wait) {
+    if (wait) return unpack(pack(), Get(model));
+    static Unpacker unpacker;
+    return unpacker.Take(model);
 }
 
 } // namespace dk::models

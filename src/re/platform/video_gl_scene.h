@@ -27,8 +27,9 @@ private:
     void DrawBatches(const view3d::Scene& scene, bool lying);
     void DrawShadows(const view3d::Scene& scene);
     void DrawModels(const view3d::Scene& scene);
-    struct Shape { unsigned vertices{}, indices{}; int count{}, parts{}; unsigned textures[3]{}; };
+    struct Shape { unsigned vertices{}, indices{}; int count{}, parts{}; unsigned textures[3]{}; bool missing{}; };
     const Shape* FindShape(int model);
+    void ReleaseShapes();
     void LeaveShapes(unsigned program);
     void BindShape(const Shape& shape, unsigned program, const view3d::Scene& scene, const view3d::Instance& instance);
 
@@ -37,6 +38,7 @@ private:
     bool prepared_{}, failed_{};
     Program ground_, picture_, light_, ripple_, copy_, model_, shadow_;
     std::unordered_map<int, Shape> shapes_;
+    bool wait_{}, added_{}; // Whether new models may hold up this picture, and whether it has got one.
     std::unordered_map<std::uint64_t, unsigned> model_textures_;
     unsigned shadow_target_{}, shadow_map_{}, shadow_depth_{};
     unsigned target_{}, color_{}, depth_{}, behind_{};

@@ -527,24 +527,28 @@ void SceneRenderer::DrawBatches(const view3d::Scene& scene, bool lying) {
 }
 
 const SceneRenderer::Shape* SceneRenderer::FindShape(int model) {
-    const auto [at, added] = shapes_.try_emplace(model);
-    auto& shape = at->second;
-    if (!added) return shape.count ? &shape : nullptr;
+    auto& shape = shapes_[model];
+    if (shape.count) return &shape;
+    if (shape.missing) return nullptr;
+    // One new model for each picture is little enough not to be noticed.
+    if (!wait_ && added_) return nullptr;
     const auto* mesh = models::Shape(model);
-    if (!mesh) return nullptr;
+    if (!mesh) { shape.missing = true; return nullptr; }
+    const auto skins = models::TakeSkins(model, wait_);
+    if (!skins) return nullptr;
+    added_ = true;
     const auto& source = models::Get(model);
     const std::uint64_t pictures[]{source.color, source.surface, source.normal};
     for (int i = 0; i < 3; ++i) {
         auto& texture = model_textures_[pictures[i]];
         if (!texture) {
-            int width = 1, height = 1;
-            std::vector<std::uint8_t> rgb;
-            if (!models::Load(pictures[i], width, height, rgb)) rgb.assign({128, 128, 255});
+            auto skin = std::move((*skins)[i]);
+            if (!skin.width) skin = {1, 1, {128, 128, 255}};
             texture = new_texture(api_, GL_RGB, 1, 1);
             api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            api_.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+            api_.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, skin.width, skin.height, 0, GL_RGB, GL_UNSIGNED_BYTE, skin.rgb.data());
             api_.glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            if (!(width & (width - 1)) && !(height & (height - 1))) {
+            if (!(skin.width & (skin.width - 1)) && !(skin.height & (skin.height - 1))) {
                 api_.glGenerateMipmap(GL_TEXTURE_2D);
                 api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
             }
@@ -652,6 +656,11 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
             BindShape(*shape, id, scene, instance);
             api_.glUniform3fv(uniform("u_team"), 1, instance.team);
             api_.glUniform4fv(uniform("u_tint"), 3, instance.tint);
+            if (see_through) { // Only its nearest side is seen, not what is inside.
+                api_.glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+                api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
+                api_.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            }
             api_.glDrawElements(GL_TRIANGLES, shape->count, GL_UNSIGNED_SHORT, nullptr);
         }
     }
@@ -671,6 +680,9 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
             return false;
         }
         serial_ = scene.serial;
+        wait_ = view3d::Ground().version != terrain_version_; // A new map. Everything is there from the start.
+        added_ = false;
+        if (wait_) ReleaseShapes(); // Those of the map before.
         UploadTerrain(view3d::Ground());
         UploadGround();
         UploadPictures();
@@ -711,6 +723,14 @@ bool SceneRenderer::Draw(const view3d::Scene& scene, Viewport area, int drawable
     return true;
 }
 
+void SceneRenderer::ReleaseShapes() {
+    for (const auto& [model, shape] : shapes_)
+        for (const auto buffer : {shape.vertices, shape.indices}) if (buffer) api_.glDeleteBuffers(1, &buffer);
+    for (const auto& [key, texture] : model_textures_) if (texture) api_.glDeleteTextures(1, &texture);
+    shapes_.clear();
+    model_textures_.clear();
+}
+
 void SceneRenderer::Release() {
     for (auto* program : {&ground_, &picture_, &light_, &ripple_, &copy_, &model_, &shadow_}) if (program->id) api_.glDeleteProgram(program->id);
     for (const auto texture : {color_, behind_, ground_texture_, fog_texture_}) if (texture) api_.glDeleteTextures(1, &texture);
@@ -721,9 +741,7 @@ void SceneRenderer::Release() {
         api_.glDeleteFramebuffers(1, &target_);
         api_.glDeleteRenderbuffers(1, &depth_);
     }
-    for (const auto& [model, shape] : shapes_)
-        for (const auto buffer : {shape.vertices, shape.indices}) if (buffer) api_.glDeleteBuffers(1, &buffer);
-    for (const auto& [key, texture] : model_textures_) if (texture) api_.glDeleteTextures(1, &texture);
+    ReleaseShapes();
     if (shadow_target_) {
         api_.glDeleteFramebuffers(1, &shadow_target_);
         api_.glDeleteRenderbuffers(1, &shadow_depth_);

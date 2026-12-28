@@ -16,6 +16,7 @@
 #include <numbers>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace dk::hd_battle {
 namespace {
@@ -200,16 +201,25 @@ Plane outline(const std::vector<std::uint8_t>& mask, int width, int height) {
     std::array<float, 2 * reach + 1> kernel;
     float total = 0;
     for (int i = -reach; i <= reach; ++i) total += kernel[i + reach] = std::exp(static_cast<float>(-i * i) / (2 * 1.6F * 1.6F));
-    for (const bool vertical : {false, true}) {
-        const Plane source = plane;
-        for (int y = 0; y < plane.height; ++y) {
-            for (int x = 0; x < plane.width; ++x) {
-                float sum = 0;
-                for (int i = -reach; i <= reach; ++i)
-                    sum += kernel[i + reach] * (vertical ? source.at(x, std::clamp(y + i, 0, plane.height - 1))
-                                                         : source.at(std::clamp(x + i, 0, plane.width - 1), y));
-                plane.at(x, y) = sum / total;
-            }
+    for (auto& weight : kernel) weight /= total;
+    // Whole rows at a time, which the compiler turns into vector instructions.
+    const int columns = plane.width, rows = plane.height;
+    std::vector<float> across(plane.value.size()), row(static_cast<std::size_t>(columns) + 2 * reach);
+    for (int y = 0; y < rows; ++y) {
+        const float* in = plane.value.data() + static_cast<std::size_t>(y) * columns;
+        std::fill_n(row.begin(), reach, in[0]);
+        std::copy_n(in, columns, row.begin() + reach);
+        std::fill_n(row.end() - reach, reach, in[columns - 1]);
+        auto* out = across.data() + static_cast<std::size_t>(y) * columns;
+        for (int i = 0; i <= 2 * reach; ++i)
+            for (int x = 0; x < columns; ++x) out[x] += kernel[i] * row[x + i];
+    }
+    std::ranges::fill(plane.value, 0.0F);
+    for (int y = 0; y < rows; ++y) {
+        auto* out = plane.value.data() + static_cast<std::size_t>(y) * columns;
+        for (int i = -reach; i <= reach; ++i) {
+            const float* in = across.data() + static_cast<std::size_t>(std::clamp(y + i, 0, rows - 1)) * columns;
+            for (int x = 0; x < columns; ++x) out[x] += kernel[i + reach] * in[x];
         }
     }
     for (auto& value : plane.value) value = std::clamp((value - 0.5F) * 2.2F + 0.5F, 0.0F, 1.0F);
@@ -279,8 +289,19 @@ struct Shape {
     std::vector<std::uint8_t> level; // Lights only: the shade table step.
 };
 
+// Where the picture is in the sprite, in original pixels. Models need no more than that.
+struct Extent { int left{}, top{}, width{}, height{}; };
+
+struct Placing {
+    const models::Entry* entry{};
+    const SPRITE* sprite{};
+    int frame{}, x{}, y{}; // On the map.
+    const std::uint8_t* colors{};
+};
+
 struct State {
     int width{}, height{}, scale{}, ground_scale{};
+    Placing preview;
     bool scene{}; // view3d shows the pictures.
     std::vector<Pixel> frame, ground, copy;
     int columns{}, rows{};
@@ -292,6 +313,7 @@ struct State {
     std::array<float, 4> cover{};
     std::unordered_map<const std::uint8_t*, Shape> shapes;
     std::size_t shape_bytes{};
+    std::unordered_map<const std::uint8_t*, Extent> extents;
     std::map<std::tuple<const std::uint8_t*, const std::uint8_t*, int>, view3d::Slot> slots;
     std::uint32_t slot_generation{};
     std::unordered_map<const std::uint8_t*, std::vector<Pixel>> textures;
@@ -439,6 +461,16 @@ const Shape& shape(const SPRITE* sprite, int frame, int rotation) {
     return out;
 }
 
+const Extent& extent(const SPRITE* sprite, int frame, int rotation) {
+    const auto* source = Sprite_Pixmap(sprite, frame, rotation);
+    const auto [at, added] = state.extents.try_emplace(source);
+    if (added) {
+        const auto d = decode(source, sprite->width, sprite->height, Sprite_Caps(sprite));
+        if (d.right > d.left) at->second = {d.left - margin, d.top - margin, d.right - d.left + 2 * margin, d.bottom - d.top + 2 * margin};
+    }
+    return at->second;
+}
+
 using Ramp = std::array<Pixel, 256>;
 
 // The colour of a team for each grey.
@@ -556,6 +588,8 @@ const std::uint32_t* Pixels() noexcept { return state.frame.data(); }
 void Forget() {
     state.shapes.clear();
     state.shape_bytes = 0;
+    state.extents.clear();
+    state.preview = {};
     state.textures.clear();
     state.masks.clear();
     state.tints.clear();
@@ -830,9 +864,8 @@ void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const s
     }
 }
 
-void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
-           const std::uint8_t* colors, int effect) {
-    if (!Active() || !state.scene || effect == 2 || effect == 7 || effect > 8 || Sprite_Caps(sprite) != pixels) return;
+static view3d::Figure figure_of(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
+                                const std::uint8_t* colors) {
     view3d::Figure figure;
     figure.key = key;
     figure.entry = &entry;
@@ -848,6 +881,14 @@ void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, in
     look.team[0] = team.r / 255;
     look.team[1] = team.g / 255;
     look.team[2] = team.b / 255;
+    return figure;
+}
+
+void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
+           const std::uint8_t* colors, int effect) {
+    if (!Active() || !state.scene || effect == 2 || effect == 7 || effect > 8 || Sprite_Caps(sprite) != pixels) return;
+    auto figure = figure_of(key, entry, sprite, frame, rotation, x, y, colors);
+    auto& look = figure.look;
     if (effect == 1) {
         const auto& tint = FindTint(colors);
         for (int row = 0; row < 3; ++row)
@@ -864,10 +905,22 @@ void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, in
     }
     view3d::Place(figure);
     if (entry.role != models::Role::Attached) {
-        const auto& s = shape(sprite, frame, rotation);
-        const double scale = state.scale;
-        if (!s.color.empty()) view3d::Touch(x + s.left / scale, y + s.top / scale, s.width / scale, s.height / scale);
+        const auto& s = extent(sprite, frame, rotation);
+        if (s.width) view3d::Touch(x + s.left, y + s.top, s.width, s.height);
     }
+}
+
+void Preview(const models::Entry& entry, const SPRITE* sprite, int frame, int x, int y, const std::uint8_t* colors) {
+    state.preview = {&entry, sprite, frame, x + view_pixel_origin.x, y + view_pixel_origin.y, colors};
+}
+
+void PlacePreview() {
+    const auto p = std::exchange(state.preview, {});
+    if (!p.entry || !Active() || !state.scene || !view3d::ShowsModels()) return;
+    static const int key{};
+    auto figure = figure_of(&key, *p.entry, p.sprite, p.frame, 0, p.x - view_pixel_origin.x, p.y - view_pixel_origin.y, p.colors);
+    figure.look.opacity = 0.7F;
+    view3d::Place(figure);
 }
 
 int Cover(int effect) {
@@ -892,7 +945,8 @@ const Icon* FindIcon(const std::uint8_t* source, int source_width, int source_he
     const int inner_w = d.right - d.left, inner_h = d.bottom - d.top;
     const bool solid = std::ranges::count(d.covered, 1) == static_cast<std::ptrdiff_t>(inner_w) * inner_h;
     const auto edge = outline(crop(d.covered, d, margin), inner_w + 2 * margin, inner_h + 2 * margin);
-    const auto team = outline(crop(d.team, d, margin), inner_w + 2 * margin, inner_h + 2 * margin);
+    const bool teamed = std::ranges::find(d.team, 1) != d.team.end();
+    const auto team = teamed ? outline(crop(d.team, d, margin), inner_w + 2 * margin, inner_h + 2 * margin) : Plane{};
     // Place the picture in the full sprite, then resize everything at once.
     const int full_w = source_width * detail, full_h = source_height * detail, pitch = edge.width;
     std::vector<std::uint8_t> full(static_cast<std::size_t>(full_w) * full_h * 5);
@@ -905,7 +959,7 @@ const Icon* FindIcon(const std::uint8_t* source, int source_width, int source_he
             std::memcpy(out, rgb.data() + at * 3, 3);
             const bool inside = x >= d.left * detail && x < d.right * detail && y >= d.top * detail && y < d.bottom * detail;
             out[3] = solid ? inside ? 255 : 0 : static_cast<std::uint8_t>(edge.value[at] * 255);
-            out[4] = static_cast<std::uint8_t>(team.value[at] * 255);
+            if (teamed) out[4] = static_cast<std::uint8_t>(team.value[at] * 255);
         }
     }
     const auto small = resize(full.data(), 5, full_w, full_h, width, height);

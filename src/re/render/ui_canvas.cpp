@@ -1090,6 +1090,7 @@ void BeginMap() {
 void BeginMapOverlay() {
     if (!state.active) return;
     if (view3d::Active()) {
+        hd_battle::PlacePreview();
         view3d::FinishScene();
         const auto area = state.map_view.bounds;
         for (int y = area.top; y < area.bottom; ++y) {

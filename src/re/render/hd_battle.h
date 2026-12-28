@@ -49,6 +49,9 @@ void Sprite(const SPRITE* sprite, int frame, int rotation, int x, int y, const s
 // The same with a model in its place, for view3d. key: see view3d::Figure.
 void Model(const void* key, const models::Entry& entry, const SPRITE* sprite, int frame, int rotation, int x, int y,
            const std::uint8_t* colors, int effect);
+// A building that is being placed, see-through. It is part of the next picture.
+void Preview(const models::Entry& entry, const SPRITE* sprite, int frame, int x, int y, const std::uint8_t* colors);
+void PlacePreview(); // Before the scene is finished.
 // map: for every pixel the place in a square of `stride` columns it shows, and a shade.
 void Distort(const std::uint8_t* map, int x, int y, int side, int stride);
 // texture: 256x256 shades. u and v are 16.16 positions in it for the pixel at (x, y).

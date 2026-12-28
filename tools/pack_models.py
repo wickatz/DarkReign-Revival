@@ -19,7 +19,8 @@ A sprite in NAME.json has name (without .spr), role (nothing, body, attached or
 scenery), anchor (the middle of the model in the sprite, in its pixels), follows
 (leans with the ground), deck (of a bridge from west to east: half its length and
 width, and how high its deck is), frames (the pose of each frame; 255 shows nothing), and
-optionally terrain (the only kind of map it is for), fixed_from and fixed_heading
+optionally terrain (the only kind of map it is for; without it, all that have no
+model of their own), fixed_from and fixed_heading
 (from this frame on it is always drawn at this heading, in degrees).
 Needs numpy and Pillow. The formats are read by src/re/render/models.cpp.
 """
@@ -79,7 +80,7 @@ def main():
         models.append(struct.pack("<4Qf", *keys, about["radius"]))
         for sprite in about["sprites"]:
             frames = bytes(sprite["frames"])
-            sprites[sprite["name"].lower()] = b"".join((
+            sprites[sprite["name"].lower(), sprite.get("terrain", "")] = b"".join((
                 text(sprite["name"]),
                 struct.pack("<Ii2fI3fIf", ROLES[sprite["role"]], index, *sprite["anchor"], bool(sprite.get("follows")),
                             *sprite.get("deck", (0, 0, 0)), sprite.get("fixed_from", NEVER), sprite.get("fixed_heading", 0)),
