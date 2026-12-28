@@ -15,7 +15,7 @@ namespace dk::models {
 namespace {
 
 constexpr std::uint64_t catalogue_key = 1;
-constexpr std::uint32_t version = 1;
+constexpr std::uint32_t version = 2;
 
 hd_art::Pack& pack() {
     static hd_art::Pack pack("models.hd");
@@ -81,10 +81,15 @@ Catalogue read_catalogue() {
         entry.model = in.Get<std::int32_t>();
         entry.anchor_x = in.Get<float>();
         entry.anchor_y = in.Get<float>();
-        entry.follows = in.Get<std::uint32_t>() != 0;
+        const auto ways = in.Get<std::uint32_t>();
+        entry.follows = (ways & 1U) != 0;
+        entry.steps = (ways & 2U) != 0;
+        entry.north = (ways & 4U) != 0;
         in.Get(entry.deck, 3);
         entry.still_from = in.Get<std::uint32_t>();
         entry.still_heading = in.Get<float>();
+        entry.lift = in.Get<float>();
+        in.Get(entry.mount, 2);
         char terrain[17]{};
         in.Get(terrain, 16);
         entry.terrain = terrain;

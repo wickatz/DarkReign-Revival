@@ -52,6 +52,7 @@ void TerrainChanged() noexcept;
 
 Spot Project(double map_x, double map_y);             // A place on the ground.
 Spot Project(double map_x, double map_y, double height);
+Spot ProjectFoot(double map_x, double map_y);         // The same, but where what flies there is.
 Point Unproject(double x, double y);                  // The ground under a place on screen.
 double Height(double map_x, double map_y);
 bool Sees(double map_x, double map_y);

@@ -455,7 +455,8 @@ void fill(const Rect& area, int color) {
 View view_at(double x, double y) {
     if (state.view != &state.map_view || !view3d::Active()) return *state.view;
     if (state.anchored) { x = state.anchor.x; y = state.anchor.y; }
-    const auto spot = view3d::Project(x + view_pixel_origin.x, y - top_bar + view_pixel_origin.y);
+    const auto spot = (state.anchored ? view3d::ProjectFoot : static_cast<view3d::Spot (*)(double, double)>(view3d::Project))(
+        x + view_pixel_origin.x, y - top_bar + view_pixel_origin.y);
     View view = state.map_view;
     view.scale_x = view.scale_y = spot.scale;
     view.origin_x += static_cast<int>(std::lround(spot.x - x * spot.scale));

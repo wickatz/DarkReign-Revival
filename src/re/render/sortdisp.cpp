@@ -516,8 +516,10 @@ void display_list(DISPLAY_ELEMENT** const* layer, DISPLAY_ELEMENT* const* trees 
             if (upright && !(low && type == 2)) view3d::Stand(foot.x, foot.y); // Shadows of units are flat.
             else view3d::Lie();
             if (modelled) {
-                if (type == 2 && view3d::Modelled(world_x, world_y)) continue; // It has a real shadow.
-                if (const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name)) {
+                const auto* model = models::Find(Sprite_Name(sprite), ::dk::scenario_paths.terrain_name);
+                // It has a real shadow. That of what flies is drawn beside it in 2D.
+                if (type == 2 && ((model && model->lift > 0) || view3d::Modelled(world_x, world_y))) continue;
+                if (model) {
                     hd_battle::Model(element, *model, sprite, frame_id, rotation, x, y, colors, type);
                     continue;
                 }

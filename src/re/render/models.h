@@ -49,9 +49,13 @@ struct Entry {
     int model{};
     float anchor_x{}, anchor_y{}; // The middle of the model in the sprite, in its pixels.
     bool follows{};               // Leans with the ground.
-    float deck[3]{};              // Of a bridge: half its length and width, and how high its deck is.
+    bool steps{};                 // Goes from pose to pose at once, for what spins.
+    float deck[3]{};              // Of a bridge: half its size across and down the map, and how high its deck is.
+    bool north{};                 // The bridge is crossed from north to south, not from west to east.
     std::uint32_t still_from{};   // From this frame on the sprite is drawn in one heading only,
     float still_heading{};        // in degrees anticlockwise from east.
+    float lift{};                 // How high it flies over the ground.
+    float mount[2]{};             // Where the next part turns: how far to the front, and how high.
     std::string terrain;          // The only kind of map it is for, or empty for all others.
     std::vector<std::uint8_t> poses; // For each frame. 255: nothing is shown.
 };

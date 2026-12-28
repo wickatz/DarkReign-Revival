@@ -35,9 +35,11 @@ struct Standing { float left, top, right, bottom; Point corner; double scale; };
 // How a model was shown last, to move on from there.
 struct Motion { double heading{}; std::vector<float> parts; std::uint64_t serial{}; };
 
-struct Base { bool set{}; double x{}, y{}, z{}; double east[3]{}, south[3]{}, up[3]{}; };
+struct Body { double x{}, y{}, lift{}; };
 
-struct Deck { double x, y, z, length, width, slope; }; // In map pixels, except the slope.
+struct Base { bool set{}; double x{}, y{}, z{}, heading{}; const models::Entry* entry{}; double east[3]{}, south[3]{}, up[3]{}; };
+
+struct Deck { double x, y, z, across, down, slope_x, slope_y; }; // In map pixels, except the slopes.
 
 struct State {
     bool active{};
@@ -66,7 +68,7 @@ struct State {
     bool lies{};
     Point footing{};
     std::vector<Standing> standing, shown;
-    std::vector<Point> bodies, bodies_shown;
+    std::vector<Body> bodies, bodies_shown;
     std::vector<Deck> decks, decks_shown;
     std::unordered_map<const void*, Motion> motions;
     std::chrono::steady_clock::time_point clock;
@@ -331,8 +333,8 @@ static double land(double map_x, double map_y) {
 double Height(double map_x, double map_y) {
     const double height = land(map_x, map_y);
     for (const auto& deck : state.decks_shown)
-        if (std::abs(map_x - deck.x) < deck.length && std::abs(map_y - deck.y) < deck.width)
-            return std::max(height, deck.z + (map_x - deck.x) * deck.slope);
+        if (std::abs(map_x - deck.x) < deck.across && std::abs(map_y - deck.y) < deck.down)
+            return std::max(height, deck.z + (map_x - deck.x) * deck.slope_x + (map_y - deck.y) * deck.slope_y);
     return height;
 }
 
@@ -344,6 +346,17 @@ Spot Project(double map_x, double map_y, double height) {
 }
 
 Spot Project(double map_x, double map_y) { return Project(map_x, map_y, Height(map_x, map_y)); }
+
+Spot ProjectFoot(double map_x, double map_y) {
+    const Body* nearest{};
+    double best = 10; // A foot is only about where the model is.
+    for (const auto& body : state.bodies_shown)
+        if (const double off = std::max(std::abs(body.x - map_x), std::abs(body.y - map_y)); off < best) {
+            best = off;
+            nearest = &body;
+        }
+    return Project(map_x, map_y, Height(map_x, map_y) + (nearest ? nearest->lift * tile : 0));
+}
 
 Point Unproject(double x, double y) {
     const auto ray = direction(x, y);
@@ -548,7 +561,7 @@ void Draw(Paint paint, const Slot& slot, double left, double top, double width, 
     const double origin_x = view_pixel_origin.x, origin_y = view_pixel_origin.y - top_bar;
     const double u = slot.x, v = slot.y, u_end = u + slot.width, v_end = v + slot.height;
     if (!state.lies) {
-        const auto foot = Project(state.footing.x + origin_x, state.footing.y + origin_y);
+        const auto foot = ProjectFoot(state.footing.x + origin_x, state.footing.y + origin_y);
         const auto corner = [&](double x, double y) { return Spot{foot.x + (x - state.footing.x) * foot.scale, foot.y + (y - state.footing.y) * foot.scale, 1, 0}; };
         const auto a = corner(left, top), d = corner(left + width, top + height);
         if (d.x < 0 || d.y < 0 || a.x > state.width || a.y > state.height) return;
@@ -593,13 +606,13 @@ void DrawTurned(Paint paint, const Slot& slot, double left, double top, double w
 }
 
 bool Modelled(int map_x, int map_y) {
-    return std::ranges::any_of(state.bodies_shown, [&](const Point& body) { return std::abs(body.x - map_x) <= 4 && std::abs(body.y - map_y) <= 4; });
+    return std::ranges::any_of(state.bodies_shown, [&](const Body& body) { return std::abs(body.x - map_x) <= 4 && std::abs(body.y - map_y) <= 4; });
 }
 
 void Touch(double left, double top, double width, double height) {
     if (!state.active) return;
     const double origin_x = view_pixel_origin.x, origin_y = view_pixel_origin.y - top_bar;
-    const auto foot = Project(state.footing.x + origin_x, state.footing.y + origin_y);
+    const auto foot = ProjectFoot(state.footing.x + origin_x, state.footing.y + origin_y);
     const double x = foot.x + (left - state.footing.x) * foot.scale, y = foot.y + (top - state.footing.y) * foot.scale;
     state.standing.push_back({static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width * foot.scale), static_cast<float>(y + height * foot.scale),
                               {left + origin_x, top + origin_y}, foot.scale});
@@ -617,7 +630,7 @@ void Place(const Figure& figure) {
     auto& base = state.base;
     const double x = figure.x + view_pixel_origin.x, y = figure.y + view_pixel_origin.y - top_bar;
     if (!attached) {
-        base = {true, x / tile, y / tile, Height(x, y) / tile, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        base = {true, x / tile, y / tile, Height(x, y) / tile + entry.lift, 0, &entry, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         if (entry.follows) {
             constexpr double span = 0.45 * tile;
             const double slope_x = (Height(x + span, y) - Height(x - span, y)) / (2 * span), slope_y = (Height(x, y + span) - Height(x, y - span)) / (2 * span);
@@ -629,22 +642,39 @@ void Place(const Figure& figure) {
                 base.south[i] = up[(i + 1) % 3] * east[(i + 2) % 3] - up[(i + 2) % 3] * east[(i + 1) % 3];
             }
         }
+        const double reach = models::Get(entry.model).radius * 0.6;
+        if (entry.role == models::Role::Body && !entry.follows && entry.lift == 0 && entry.deck[0] == 0 && reach > 0.6) {
+            // A building stays level, so where the ground rises beside it, it is raised a little too instead of sinking in.
+            constexpr int around = 8;
+            double raised = 0;
+            for (int i = 0; i < around; ++i) {
+                const double angle = i * 2 * std::numbers::pi / around;
+                raised += std::max(0.0, land(x + std::cos(angle) * reach * tile, y + std::sin(angle) * reach * tile) / tile - base.z);
+            }
+            base.z += raised / around;
+        }
         if (entry.deck[0] > 0) {
             // A bridge lies from bank to bank.
-            const double length = entry.deck[0] * tile, width = entry.deck[1] * tile;
-            const auto bank = [&](double at) { return (land(at, y - width * 0.6) + land(at, y) + land(at, y + width * 0.6)) / 3; };
-            const double west = bank(x - length), east = bank(x + length), z = (west + east) / 2 + 0.05 * tile, slope = (east - west) / (2 * length);
+            const double across = entry.deck[0] * tile, down = entry.deck[1] * tile;
+            const double length = entry.north ? down : across, width = entry.north ? across : down;
+            const auto bank = [&](double at) {
+                const auto place = [&](double beside) { return entry.north ? land(x + beside, y + at) : land(x + at, y + beside); };
+                return (place(-width * 0.6) + place(0) + place(width * 0.6)) / 3;
+            };
+            const double from = bank(-length), to = bank(length), z = (from + to) / 2 + 0.05 * tile, slope = (to - from) / (2 * length);
             const double along = std::hypot(1.0, slope);
-            state.decks.push_back({x, y, z, length, width, slope});
+            state.decks.push_back({x, y, z, across, down, entry.north ? 0 : slope, entry.north ? slope : 0});
             base.z = z / tile - entry.deck[2];
-            base.east[0] = 1 / along;
-            base.east[2] = slope / along;
-            base.up[0] = -slope / along;
+            auto* way = entry.north ? base.south : base.east;
+            const int axis = entry.north ? 1 : 0;
+            way[axis] = 1 / along;
+            way[2] = slope / along;
+            base.up[axis] = -slope / along;
             base.up[2] = 1 / along;
         }
-        state.bodies.push_back({x, y});
+        state.bodies.push_back({x, y, entry.lift});
     }
-    const auto spot = Project(base.x * tile, base.y * tile);
+    const auto spot = Project(base.x * tile, base.y * tile, base.z * tile);
     // What is outside can still throw a shadow into the picture.
     const double radius = models::Get(entry.model).radius * tile * spot.scale, shadow = radius + 1.5 * tile * spot.scale;
     if (spot.x < -shadow || spot.y < -shadow || spot.x > state.width + radius || spot.y > state.height + radius) return;
@@ -665,7 +695,7 @@ void Place(const Figure& figure) {
         motion.parts.assign(wanted_parts, wanted_parts + count);
     } else {
         motion.heading += std::remainder(heading - motion.heading, 2 * std::numbers::pi) * (1 - std::exp(-state.seconds * 11));
-        const auto part_step = static_cast<float>(1 - std::exp(-state.seconds * 16));
+        const auto part_step = entry.steps ? 1.0F : static_cast<float>(1 - std::exp(-state.seconds * 16));
         for (std::size_t i = 0; i < count; ++i) motion.parts[i] = std::lerp(motion.parts[i], wanted_parts[i], part_step);
     }
     motion.serial = state.serial + 1;
@@ -680,7 +710,13 @@ void Place(const Figure& figure) {
     scene.poses.insert(scene.poses.end(), motion.parts.begin(), motion.parts.end());
     // A model faces south, and its y goes north.
     const double turn = motion.heading + std::numbers::pi / 2, c = std::cos(turn) * size, s = std::sin(turn) * size;
-    const double origin[3]{base.x, base.y, base.z};
+    double origin[3]{base.x, base.y, base.z};
+    if (attached) {
+        const double ahead = base.entry->mount[0], high = base.entry->mount[1];
+        for (int i = 0; i < 3; ++i) origin[i] += (base.east[i] * std::cos(base.heading) - base.south[i] * std::sin(base.heading)) * ahead + base.up[i] * high;
+    } else {
+        base.heading = motion.heading;
+    }
     for (int i = 0; i < 3; ++i) {
         auto* row = instance.matrix + i * 4;
         row[0] = static_cast<float>(base.east[i] * c - base.south[i] * s);

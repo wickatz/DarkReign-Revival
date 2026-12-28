@@ -17,11 +17,14 @@ MODELS holds these files for each model, however they were made:
 
 A sprite in NAME.json has name (without .spr), role (nothing, body, attached or
 scenery), anchor (the middle of the model in the sprite, in its pixels), follows
-(leans with the ground), deck (of a bridge from west to east: half its length and
-width, and how high its deck is), frames (the pose of each frame; 255 shows nothing), and
+(leans with the ground), steps (goes from pose to pose at once), deck (of a bridge:
+half its size from west to east and from north to south, and how high its deck is),
+north (the bridge is crossed from north to south), frames (the pose of each frame; 255 shows nothing), and
 optionally terrain (the only kind of map it is for; without it, all that have no
 model of their own), fixed_from and fixed_heading
-(from this frame on it is always drawn at this heading, in degrees).
+(from this frame on it is always drawn at this heading, in degrees), lift (how high
+it flies) and mount (where an attached part turns on this body: how far from the
+middle to the front, and how high).
 Needs numpy and Pillow. The formats are read by src/re/render/models.cpp.
 """
 import argparse
@@ -82,10 +85,11 @@ def main():
             frames = bytes(sprite["frames"])
             sprites[sprite["name"].lower(), sprite.get("terrain", "")] = b"".join((
                 text(sprite["name"]),
-                struct.pack("<Ii2fI3fIf", ROLES[sprite["role"]], index, *sprite["anchor"], bool(sprite.get("follows")),
+                struct.pack("<Ii2fI3fIf", ROLES[sprite["role"]], index, *sprite["anchor"], bool(sprite.get("follows")) + 2 * bool(sprite.get("steps")) + 4 * bool(sprite.get("north")),
                             *sprite.get("deck", (0, 0, 0)), sprite.get("fixed_from", NEVER), sprite.get("fixed_heading", 0)),
+                struct.pack("<3f", sprite.get("lift", 0), *sprite.get("mount", (0, 0))),
                 text(sprite.get("terrain", "")), struct.pack("<I", len(frames)), frames))
-    blobs[CATALOGUE] = b"".join((struct.pack("<2I", 1, len(models)), *models, struct.pack("<I", len(sprites)), *sprites.values()))
+    blobs[CATALOGUE] = b"".join((struct.pack("<2I", 2, len(models)), *models, struct.pack("<I", len(sprites)), *sprites.values()))
 
     offset = 12 + 16 * len(blobs)
     table = b""
