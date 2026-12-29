@@ -1,8 +1,16 @@
 # Dark Reign Revival
 
-A remaster-style fork of [DragDay7/DarkReign](https://github.com/DragDay7/DarkReign), the C++ reconstruction of *Dark Reign: The Future of War* and *Rise of the Shadowhand* (v1.4). DragDay7 made the engine this is built on. This fork adds a sharp, separately scaled interface, a full-window map editor and an experimental browser version.
+A remaster-style fork of [DragDay7/DarkReign](https://github.com/DragDay7/DarkReign), the C++ reconstruction of *Dark Reign: The Future of War* and *Rise of the Shadowhand* (v1.4). DragDay7 made the engine this is built on. This fork adds a three-dimensional battlefield, a sharp, separately scaled interface, a full-window map editor and an experimental browser version.
 
 You need your own copy of the game. No game files are included.
+
+| Snow, with the camera turned | Desert |
+| :---: | :---: |
+| ![A battle on a snow map in three dimensions](images/revival-3d-snow.jpg) | ![A battle on a desert map in three dimensions](images/revival-3d-desert.jpg) |
+| **Jungle** | **Map editor in 3D** |
+| ![A battle on a jungle map in three dimensions](images/revival-3d-jungle.jpg) | ![The map editor showing a map in three dimensions](images/revival-3d-editor.jpg) |
+
+These four show the 3D view with an optional model pack that is not included, see [The 3D view](#the-3d-view). The next four show the original artwork.
 
 | In game | Mission select |
 | :---: | :---: |
@@ -12,6 +20,7 @@ You need your own copy of the game. No game files are included.
 
 ## What this fork adds
 
+- **A battlefield in three dimensions**, with real height, light and shadows, units and buildings as models, and a camera that turns and tilts. See [The 3D view](#the-3d-view).
 - **Interface at window resolution:** the sidebar, text and buttons are drawn sharp at 1080p, 1440p and 4K. **Interface size** and **Map zoom** are separate settings under Settings, Display.
 - **Full-window menus**, with the picture continued into the sides of a wide window.
 - **Two new typefaces**, Revival Square and Revival Heading, redrawn by hand after the 1997 game's lettering. They are free to use elsewhere: [download the font pack](fonts/revival-fonts.zip) ([SIL Open Font License](fonts/OFL.txt)).
@@ -23,6 +32,26 @@ You need your own copy of the game. No game files are included.
 Tested on Linux and in Chrome. The Windows and PortMaster versions have not been tested with these changes.
 
 DragDay7's separate Enhanced Visuals preview is not part of this fork.
+
+## The 3D view
+
+Press `F4`, or use Settings, Display, **Battlefield**, to go through four looks while playing:
+
+1. The original flat view.
+2. A 3D map with the original units, buildings and trees standing on it as pictures.
+3. Units and buildings as models, with trees and rocks as pictures.
+4. Everything as models.
+
+The mouse wheel zooms. In the two looks with models, hold the middle mouse button and move the mouse to turn and tilt the camera, or use `,` and `.` to turn and `Page Up` and `Page Down` to tilt. `/` puts it back. All of this works in the map editor too.
+
+Explosions, fire, smoke and shots light up their surroundings, craters dent the ground, and snow, desert, jungle and alien maps each have their own light. The rules of the game are unchanged.
+
+The 3D view needs files that are **not included**, because they are made from the game's artwork and designs. Without them the game keeps its flat view.
+
+- `dark/upscaled/battle.hd`, higher-resolution pictures, is needed for all three 3D looks. Players can make it from their own copy with `tools/upscale_game_art.py`.
+- `dark/upscaled/models.hd` is needed for the models. `tools/pack_models.py` packs models that you made yourself, and its help describes the format. Whatever has no model stays a picture.
+
+The 3D view has been tried on Linux and in Chrome. Multiplayer has not been tested with it.
 
 ## Game Assets & Requirements
 
