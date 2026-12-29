@@ -28,7 +28,7 @@ class NativePackageTests(unittest.TestCase):
                 self.assertEqual({file.name for file in output.iterdir()},
                                  {"README-RUN.txt", "SHA256SUMS.txt", "dkreign-re.exe"})
                 readme = (output / "README-RUN.txt").read_text(encoding="utf-8")
-                self.assertIn("Dark Reign Reconstruction", readme)
+                self.assertIn("Dark Reign Revival", readme)
                 self.assertIn("GOG v1.4", readme)
                 self.assertEqual(project.sha256(binary), project.sha256(output / binary.name))
                 for line in manifest.splitlines():
