@@ -4,6 +4,7 @@
 #include "platform/handheld_input.h"
 #endif
 #include "core/dk_data.h"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include "platform/audio_backend.h"
@@ -2320,7 +2321,18 @@ void IGI_DisplayMainViewDetail() {
     }
 }
 
+void IGI_TurnCameraByKeys(int left, int right, int down, int up) {
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const double passed = std::min(0.1, std::chrono::duration<double>(now - last).count());
+    last = now;
+    const auto held = [](int more, int less) { return (more && Key_Pressed(more) ? 1 : 0) - (less && Key_Pressed(less) ? 1 : 0); };
+    const int turn = held(right, left), tilt = held(up, down);
+    if (turn || tilt) view3d::Turn(turn * passed * 1.7, tilt * passed * 0.7);
+}
+
 void IGI_DoEdgeScroll(int left, int right, int top, int bottom) {
+    if (!popup()) IGI_TurnCameraByKeys(0x33, 0x34, 0xD1, 0xC9); // The comma, the period, Page Down and Page Up.
     if (scroll_latch()) return;
     int direction_x = 0, direction_y = 0;
     if (mouse_edge_scroll

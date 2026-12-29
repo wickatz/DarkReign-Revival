@@ -48,7 +48,14 @@ struct Room { bool left, right, up, down; };
 Room Free() noexcept; // Where the camera can still move.
 // steps: positive to come closer. The ground under (x, y) stays where it is.
 void Zoom(double steps, double x, double y);
+// Clockwise on the map, and away from straight down, in radians. Only with models: pictures have no other sides.
+bool CanTurn() noexcept;
+void Turn(double yaw, double tilt);
+void Straighten(); // North is up again.
+Point Turned(double x, double y) noexcept; // A direction on the map as the camera sees it: right and down.
+void SetZoom(double zoom); // 1 is the normal one.
 void TerrainChanged() noexcept;
+void NewMap() noexcept;
 
 Spot Project(double map_x, double map_y);             // A place on the ground.
 Spot Project(double map_x, double map_y, double height);
@@ -97,6 +104,12 @@ struct Puff {
 struct PuffVertex { float x, y, z, u, v, heat, fade, c, s, color[4], light[3]; };
 struct Lamp { float x{}, y{}, z{}, reach{}, color[3]{}; }; // Shines on what is around it.
 constexpr int max_lamps = 8;
+// The light of a landscape, as red, green and blue.
+struct Air {
+    float sunshine[3]{1.28F, 1.17F, 1.02F};
+    float sky[3]{0.27F, 0.31F, 0.38F}, earth[3]{0.15F, 0.12F, 0.10F}; // What comes from above and below without the sun.
+    float haze[4]{}; // Far away. The last is how much.
+};
 
 struct Scene {
     std::uint64_t serial{}; // Zero while there is nothing to show.
@@ -105,14 +118,17 @@ struct Scene {
     int left{}, top{}, right{}, bottom{}; // The tiles that are drawn.
     float fog_x{}, fog_y{}, fog_w{}, fog_h{}; // The place of the fog on the map, in tiles.
     int fog_width{}, fog_height{};
-    float ripple_scale{};
+    float ripple_scale{}, turn[2]{1, 0};
     std::vector<std::uint8_t> fog;
     std::vector<Vertex> vertices;
     std::vector<Batch> batches;
     bool models{};
     float light[16]{};      // From tiles to the picture that the sun sees.
     float sun[3]{};         // Towards it.
-    float eye[3]{};
+    float sun_here[3]{};    // The same as the camera sees it: right, up and nearer.
+    float eye[3]{}, far{1}; // And how far it is from what it looks at.
+    Air air;
+    float drift[4]{};       // Of clouds and waves.
     std::vector<Instance> instances;
     std::vector<float> poses;
     std::vector<Puff> puffs;
@@ -126,6 +142,7 @@ constexpr int subdivisions = 4;
 struct Terrain {
     int version{}, columns{}, rows{};
     std::vector<float> heights;
+    std::vector<std::uint8_t> water; // For each corner of a tile, 255 where it is.
     struct Area { int left, top, right, bottom; }; // In steps, with both ends.
     std::vector<Area> changed; // Since the last upload, without a new version.
 };

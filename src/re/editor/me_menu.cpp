@@ -1,3 +1,5 @@
+#include "render/ui_canvas.h"
+#include "world/map.h"
 #include "editor/me_menu.h"
 #include "editor/me.h"
 #include "editor/me_bigmap.h"
@@ -90,7 +92,8 @@ int UpdateTeamMenu(Object*, int event, Mouse* mouse) {
     if (center_map) {
         const auto team = reinterpret_cast<unsigned&>(::dk::g_editor_selected_team);
         const auto [x, y] = teams()[team].start;
-        if (x && y) ::dk::MeBigMap_MoveTo(&editor_big_map, nullptr, x, y);
+        if (x && y && ui_canvas::Scene()) Map_CentreOn(x, y);
+        else if (x && y) ::dk::MeBigMap_MoveTo(&editor_big_map, nullptr, x, y);
     }
     return 0;
 }

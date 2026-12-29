@@ -4,6 +4,8 @@
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
 #include "render/graph.h"
+#include "render/ui_canvas.h"
+#include "render/view3d.h"
 #include "sim/iterate.h"
 #include "menus/mm_instant_desktop.h"
 #include "editor/me_layout.h"
@@ -11,6 +13,7 @@
 #include "world/terrain.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstring>
 
@@ -138,6 +141,7 @@ void MeMiniMap_Draw(MeMiniMap* map, void*) {
     // The view in tiles; this counts the one that is partly visible.
     const auto tiles = [](int pixels) { return (pixels + tile_size - 1) / tile_size; };
     const int overview = me_layout::OverviewZoom();
+    const bool scene = ui_canvas::Scene();
     const int size_x = overview > 1 ? 19 * overview : std::min(tiles(Map_ViewPixelXSize()), map_width());
     const int size_y = overview > 1 ? 19 * overview : std::min(tiles(Map_ViewPixelYSize()), map_height());
     const int tile_x = view_x() / tile_size;
@@ -165,6 +169,19 @@ void MeMiniMap_Draw(MeMiniMap* map, void*) {
     const GRAPH_CLIP_RECT clip{rect.x, rect.y, rect.width, rect.height};
     Graph_BmpCopy(Backbuf_GetBackbuffer(), &clip, nullptr, rect.x - map->pan.x, rect.y - map->pan.y,
                   &map->composite, 0, 0, map_width(), map_height());
+    if (scene) {
+        view3d::Point corners[4];
+        view3d::Outline(corners);
+        const auto across = [&](const view3d::Point& corner) { return rect.x - map->pan.x + static_cast<int>(std::lround(corner.x / tile_size)); };
+        const auto down = [&](const view3d::Point& corner) { return rect.y - map->pan.y + static_cast<int>(std::lround(corner.y / tile_size)); };
+        for (const int color : {4, 9})
+            for (int i = 0; i < 4; ++i) {
+                const auto &from = corners[i], &to = corners[(i + 1) % 4];
+                const int shadow = color == 4;
+                Graph_BmpLine(Backbuf_GetBackbuffer(), &clip, nullptr, across(from) + shadow, down(from) + shadow, across(to) + shadow, down(to) + shadow, frame_colors()[color]);
+            }
+        return;
+    }
     const int x = rect.x + map->view.x - map->pan.x;
     const int y = rect.y + map->view.y - map->pan.y;
     Graph_BmpHollowBox(Backbuf_GetBackbuffer(), &clip, nullptr, x + 1, y + 1, size_x, size_y,
@@ -239,6 +256,10 @@ void MeMiniMap_Update(MeMiniMap* map, void*, mm_instant_ui::Object**, int event,
 
 void MeMiniMap_LeftDown(MeMiniMap* map, void*, const MeMouse* mouse) {
     const auto& rect = map->viewport.coordinates;
+    if (ui_canvas::Scene()) {
+        Map_CentreOn((map->pan.x + mouse->position.x - rect.x) * tile_size, (map->pan.y + mouse->position.y - rect.y) * tile_size);
+        return;
+    }
     const auto middle = [](int pixels) { return pixels / tile_size / 2; };
     const int x = map->pan.x + (std::clamp)(mouse->position.x - rect.x - middle(Map_ViewPixelXSize()), 0, rect.width);
     const int y = map->pan.y + (std::clamp)(mouse->position.y - rect.y - middle(Map_ViewPixelYSize()), 0, rect.height);

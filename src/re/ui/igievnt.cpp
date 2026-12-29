@@ -603,7 +603,7 @@ int IGI_PlayEffectAtLocation(const SOUND_EFFECT* effect, int x, int y, int owner
     int balance = 64;
     if (::dk::tactics_settings.scroll_inverted)
         balance = stock ? wrapped_product(wrapped_difference(horizontal, -range), 127) / wrapped_product(range, 2)
-            : 64 + static_cast<int>(63LL * horizontal / range);
+            : 64 + static_cast<int>(63 * std::clamp(view3d::Turned(horizontal, vertical_from_center).x / range, -1.0, 1.0));
     Sound_PlaySoundEffect(effect, owner, volume, vertical, balance);
     return 1;
 }
@@ -3361,6 +3361,7 @@ void IGI_ProcessKeyboardEvents() {
     case 0x30: IGI_SimulateMouseEvent(0x1E, 0x200, 1); break;
     case 0x31: keyboard_cycle_unit(); break;
     case 0x32: set_action(first_selected_unit() != nullptr); break;
+    case 0x35: view3d::Straighten(); break;
     case 0x37: Sound_StopCD(); break;
     case 0x39: keyboard_jump_to_blip(); break;
     case 0x3B:

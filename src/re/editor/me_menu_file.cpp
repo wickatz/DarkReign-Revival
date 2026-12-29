@@ -1133,7 +1133,8 @@ void LoadFile(ME_EDITOR_PREFIX* self, void*) {
     restore_map_display(self, loaded_flag | redraw_flag);
     auto* big_map = reset_map_zoom(self);
     // Resetting zoom can clamp and rewrite the saved scroll coordinates.
-    MeBigMap_MoveTo(big_map, nullptr, ::dk::view_pixel_origin.x, ::dk::view_pixel_origin.y);
+    const auto place = Map_ScrollPlace();
+    MeBigMap_MoveTo(big_map, nullptr, place.x, place.y);
     publish_loaded_scenario(self);
     if (loaded_mode(self) == 2 || loaded_mode(self) == 3)
         BannerWarning(self, nullptr);

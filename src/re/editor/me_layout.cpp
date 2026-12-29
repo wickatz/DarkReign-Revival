@@ -12,6 +12,7 @@
 #include "render/font.h"
 #include "render/graph.h"
 #include "render/ui_canvas.h"
+#include "render/view3d.h"
 #include "render/video.h"
 #include "world/map.h"
 
@@ -191,7 +192,9 @@ bool FitWindow() {
 
 void SetZoom(int zoom) {
     Video_SetEditorZoom(zoom);
-    if (!entered || !ui_canvas::Active()) return;
+    constexpr double from_afar[]{1, 0.92, 0.84, 0.75};
+    view3d::SetZoom(from_afar[std::clamp(zoom, 1, 4) - 1]);
+    if (!entered || !ui_canvas::Active() || ui_canvas::Scene()) return;
     const int x = view_pixel_origin.x + igi_viewport.width / 2, y = view_pixel_origin.y + igi_viewport.height / 2;
     resize_frame(FrameWidth(), FrameHeight());
     redraw = true; // The new canvas is empty.

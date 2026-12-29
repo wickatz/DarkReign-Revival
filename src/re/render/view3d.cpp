@@ -4,14 +4,17 @@
 #include "core/line.h"
 #include "render/effects3d.h"
 #include "render/models.h"
+#include "render/ui_canvas.h"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <functional>
 #include <iterator>
 #include <numbers>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -20,15 +23,20 @@ namespace dk::view3d {
 namespace {
 
 constexpr double tile = 24, top_bar = 32;
-constexpr double tilt = 37 * std::numbers::pi / 180;  // From straight down.
+constexpr double degree = std::numbers::pi / 180, usual_tilt = 37 * degree; // From straight down.
+constexpr double least_tilt = 12 * degree, most_tilt = 56 * degree;
 constexpr double field = 30 * std::numbers::pi / 180; // Of view, from top to bottom.
 constexpr double step = 0.30 * tile;                  // Height of one step on the map.
 constexpr double farthest = 0.75, closest = 2.5;      // Zoom.
-constexpr double margin_x = 2 * tile, margin_top = 3 * tile, margin_bottom = 3 * tile;
+constexpr double margin = 2.5 * tile;
 constexpr double reach = 3 * tile, reach_beside_models = 0.8 * tile; // How far sprites come forward, so that slopes don't cut them.
 constexpr int max_pages = 6;
 
-const double lean = std::sin(tilt), rise = std::cos(tilt);
+// How the camera is turned now. Its right is (turn_c, turn_s) on the map, and down the screen is (-turn_s, turn_c).
+double lean = std::sin(usual_tilt), rise = std::cos(usual_tilt), turn_c = 1, turn_s = 0;
+
+Point to_camera(double x, double y) { return {x * turn_c + y * turn_s, y * turn_c - x * turn_s}; }
+Point to_map(double x, double y) { return {x * turn_c - y * turn_s, x * turn_s + y * turn_c}; }
 
 struct Ray { double x, y, z; };
 
@@ -50,14 +58,15 @@ struct State {
     int width{}, height{}, scale = 1;
     Size box{};
     Size flat{};      // What a flat view of the window shows, in map pixels.
-    Point offset{};   // From the corner of the game's view to what the camera looks at.
+    double reach{};   // From the middle of the game's view to the end of what the camera may see.
+    double yaw{}, wanted_yaw{}, tilt = usual_tilt, wanted_tilt = usual_tilt; // Clockwise on the map, and from straight down.
     double focal{};   // Window pixels for a slope of one.
     Point target{};   // What the camera looks at.
     PATH_POINT view{-1, -1}; // The last view given to the game.
     double zoom = 1, wanted_zoom = 1;
     Point zoom_at{};
     double level{};   // Height of the ground around the target.
-    bool terrain_changed = true;
+    bool terrain_changed = true, new_map = true;
     std::uint64_t terrain_key{};
     std::uint32_t frames{};
     Terrain terrain;
@@ -91,7 +100,7 @@ bool possible = false; // Its presenter has no scene renderer.
 bool possible = true;
 #endif
 Point last_target{};
-double last_zoom = 1;
+double last_zoom = 1, last_yaw = 0, last_tilt = usual_tilt;
 
 double distance() { return state.focal / (state.scale * state.zoom); }
 
@@ -109,6 +118,32 @@ Extent extent(double zoom) {
     const double up = row(state.height / 2.0), down = -row(-state.height / 2.0);
     const auto half = [&](double ahead) { return state.width / 2.0 * (away + ahead * lean) / state.focal; };
     return {up, down, half(up), half(-down)};
+}
+
+// The circle around all the camera sees: how far its middle is up from the target, and its size.
+struct Round { double ahead, size; };
+Round around(double zoom) {
+    const auto seen = extent(zoom);
+    const double ahead = std::clamp((seen.half_top * seen.half_top + seen.up * seen.up - seen.half_bottom * seen.half_bottom - seen.down * seen.down) /
+                                    (2 * (seen.up + seen.down)), 0.0, seen.up);
+    return {ahead, std::max(std::hypot(seen.half_top, seen.up - ahead), std::hypot(seen.half_bottom, seen.down + ahead))};
+}
+
+void aim(double yaw, double tilt) {
+    lean = std::sin(tilt);
+    rise = std::cos(tilt);
+    turn_c = std::cos(yaw);
+    turn_s = std::sin(yaw);
+}
+
+// A flat view over the land can only be had from close by, or the game would have to keep half the map up to date.
+double lowest_view(double zoom) {
+    const auto fits = [&](double tilt) { aim(state.yaw, tilt); return around(zoom).size <= state.reach + 1; };
+    double low = usual_tilt, high = most_tilt;
+    if (fits(high)) low = high;
+    else for (int i = 0; i < 12; ++i) (fits((low + high) / 2) ? low : high) = (low + high) / 2;
+    aim(state.yaw, state.tilt);
+    return low;
 }
 
 double smooth(double t) { return t * t * (3 - 2 * t); }
@@ -145,7 +180,7 @@ Terrain::Area whole_ground() { return {0, 0, state.terrain.columns * subdivision
 void refresh_terrain() {
     const int columns = map_width(), rows = map_height();
     if (columns <= 0 || rows <= 0) return;
-    if (!state.terrain_changed && state.frames++ % 64) return;
+    if (!state.terrain_changed && state.frames++ % (ui_canvas::Editor() ? 4 : 64)) return;
     state.terrain_changed = false;
     std::vector<int> heights;
     heights.reserve(static_cast<std::size_t>(columns + 1) * (rows + 1));
@@ -155,11 +190,24 @@ void refresh_terrain() {
             heights.push_back(altitude(x, y));
             key = (key ^ static_cast<unsigned>(heights.back())) * 1099511628211ULL;
         }
-    if (key == state.terrain_key) return;
+    std::vector<std::uint8_t> water;
+    water.reserve(heights.size());
+    for (int y = 0; y <= rows; ++y)
+        for (int x = 0; x <= columns; ++x) {
+            const auto* cell = Line_GetElement(std::min(x, columns - 1), std::min(y, rows - 1), __FILE__, __LINE__);
+            water.push_back((cell->height_word >> 5U & 31U) == 5 ? 255 : 0); // Where only ships and hovercraft go.
+        }
+    const bool sea_changed = water != state.terrain.water;
+    if (sea_changed) state.terrain.water = std::move(water);
+    if (key == state.terrain_key) {
+        if (sea_changed) state.terrain.changed.push_back(whole_ground());
+        return;
+    }
     state.terrain_key = key;
     const auto at = [&](int x, int y) { return static_cast<double>(heights[static_cast<std::size_t>(y) * (columns + 1) + x]); };
     auto& out = state.terrain;
-    ++out.version;
+    const bool same = !std::exchange(state.new_map, false) && out.columns == columns && out.rows == rows && !state.plain.empty();
+    const auto before = std::exchange(state.plain, {});
     out.columns = columns;
     out.rows = rows;
     out.heights.clear();
@@ -174,10 +222,21 @@ void refresh_terrain() {
             out.heights.push_back(static_cast<float>(height * step / tile));
         }
     }
-    out.changed.clear();
     state.plain = out.heights;
     if (!state.dents.empty()) press(whole_ground());
-    effects3d::Clear();
+    if (same) { // The map editor changed a part.
+        const int width = columns * subdivisions + 1;
+        Terrain::Area area{width, rows * subdivisions + 1, -1, -1};
+        for (int j = 0; j <= rows * subdivisions; ++j)
+            for (int i = 0; i < width; ++i)
+                if (const auto at = static_cast<std::size_t>(j) * width + i; before[at] != state.plain[at])
+                    area = {std::min(area.left, i), std::min(area.top, j), std::max(area.right, i), std::max(area.bottom, j)};
+        if (area.right >= 0) out.changed.push_back(area);
+    } else {
+        ++out.version;
+        out.changed.clear();
+        effects3d::Clear();
+    }
     // The camera follows the land slowly: the average over about 20 tiles, twice.
     std::vector<double> soft(heights.begin(), heights.end());
     constexpr int radius = 10;
@@ -209,32 +268,50 @@ double level_at(const Point& place) {
     return std::lerp(std::lerp(at(i, j), at(i + 1, j), x - i), std::lerp(at(i, j + 1), at(i + 1, j + 1), x - i), y - j);
 }
 
-// Keep the camera over the map, and the game's view under the camera.
-void settle() {
+// How far from an edge of the map the target stays. A turned camera needs to come closer to see the corners.
+struct Edge { double left, right, up, down; };
+Edge edges() {
     const auto seen = extent(state.zoom);
-    const auto keep = [](double value, double low, double high) { return low > high ? (low + high) / 2 : std::clamp(value, low, high); };
-    state.target.x = keep(state.target.x, seen.half_bottom, map_w() - seen.half_bottom);
-    state.target.y = keep(state.target.y, seen.up, map_h() - seen.down);
+    const double nearer = 1 - std::abs(turn_s * turn_c);
+    const auto toward = [&](double x, double y) {
+        const auto way = to_camera(x, y);
+        return nearer * std::min(seen.half_bottom / std::max(1e-6, std::abs(way.x)), (way.y < 0 ? seen.up : seen.down) / std::max(1e-6, std::abs(way.y)));
+    };
+    return {toward(-1, 0), toward(1, 0), toward(0, -1), toward(0, 1)};
 }
 
+Point settled(const Point& place) {
+    const auto edge = edges();
+    const auto keep = [](double value, double low, double high) { return low > high ? (low + high) / 2 : std::clamp(value, low, high); };
+    return {keep(place.x, edge.left, map_w() - edge.right), keep(place.y, edge.up, map_h() - edge.down)};
+}
+
+// Keep the camera over the map, and the game's view under the camera.
 void give_view(int& x, int& y) {
     const auto place = [](double value, double size, int view) {
         return static_cast<int>(std::lround(std::clamp(value, 0.0, std::max(0.0, size - view))));
     };
-    settle();
-    x = place(state.target.x - state.offset.x, map_w(), state.box.width);
-    y = place(state.target.y - state.offset.y, map_h(), state.box.height);
+    state.target = settled(state.target);
+    const auto middle = to_map(0, -around(state.zoom).ahead);
+    x = place(state.target.x + middle.x - state.box.width / 2.0, map_w(), state.box.width);
+    y = place(state.target.y + middle.y - state.box.height / 2.0, map_h(), state.box.height);
     state.view = {x, y};
 }
+
+bool can_turn() { return state.active && Look() >= sdl_video::BattleView::Models && models::Available(); }
 
 void look_around() { state.level = level_at(state.target); }
 
 Ray direction(double x, double y) {
     const double across = (x - state.width / 2.0) / state.focal, up = (state.height / 2.0 - y) / state.focal;
-    return {across, -rise * up - lean, lean * up - rise};
+    const auto way = to_map(across, -rise * up - lean);
+    return {way.x, way.y, lean * up - rise};
 }
 
-Point eye_ground() { return {state.target.x, state.target.y + distance() * lean}; }
+Point eye_ground() {
+    const auto away = to_map(0, distance() * lean);
+    return {state.target.x + away.x, state.target.y + away.y};
+}
 double eye_height() { return state.level + distance() * rise; }
 
 Point on_level(double x, double y) {
@@ -294,10 +371,15 @@ Size Configure(int width, int height, int scale) {
     state.scale = scale;
     state.flat = {(width + scale - 1) / scale, (height + scale - 1) / scale};
     state.focal = height / 2.0 / std::tan(field / 2);
-    const auto seen = extent(farthest);
-    const auto whole = [](double value) { return static_cast<int>(std::ceil(value)); };
-    state.box = {whole(2 * (seen.half_top + margin_x)), whole(seen.up + seen.down + margin_top + margin_bottom)};
-    state.offset = {state.box.width / 2.0, seen.up + margin_top};
+    aim(0, usual_tilt);
+    state.reach = around(farthest).size;
+    const int side = static_cast<int>(std::ceil(2 * (state.reach + margin)));
+    state.box = {side, side}; // The camera can turn in it.
+    if (can_turn()) {
+        state.yaw = state.wanted_yaw = last_yaw;
+        state.tilt = state.wanted_tilt = std::min(last_tilt, lowest_view(state.zoom));
+    }
+    aim(state.yaw, state.tilt);
     return state.box;
 }
 
@@ -324,8 +406,9 @@ void ScrollTo(int& x, int& y) {
 
 void ScrollBy(int& x, int& y) {
     // At a closer zoom the same movement would seem faster.
-    state.target.x += x / state.zoom;
-    state.target.y += y / state.zoom;
+    const auto way = to_map(x / state.zoom, y / state.zoom);
+    state.target.x += way.x;
+    state.target.y += way.y;
     give_view(x, y);
 }
 
@@ -341,11 +424,38 @@ Point Corner() noexcept {
 Point Centre() noexcept { return state.active ? state.target : last_target; }
 
 Room Free() noexcept {
-    const auto seen = extent(state.zoom);
-    constexpr double little = 0.5;
-    return {state.target.x > seen.half_bottom + little, state.target.x < map_w() - seen.half_bottom - little,
-            state.target.y > seen.up + little, state.target.y < map_h() - seen.down - little};
+    const auto can = [](double x, double y) {
+        const auto way = to_map(x, y);
+        const auto place = settled({state.target.x + way.x, state.target.y + way.y});
+        return std::hypot(place.x - state.target.x, place.y - state.target.y) > 0.5;
+    };
+    return {can(-1, 0), can(1, 0), can(0, -1), can(0, 1)};
 }
+
+void SetZoom(double zoom) {
+    state.wanted_zoom = last_zoom = std::clamp(zoom, farthest, closest);
+    state.zoom_at = {state.width / 2.0, state.height / 2.0};
+}
+
+bool CanTurn() noexcept { return can_turn(); }
+
+void Turn(double yaw, double tilt) {
+    if (!can_turn()) return;
+    state.wanted_yaw += yaw;
+    state.wanted_tilt = std::clamp(state.wanted_tilt + tilt, least_tilt, lowest_view(state.wanted_zoom));
+    last_yaw = std::remainder(state.wanted_yaw, 2 * std::numbers::pi);
+    last_tilt = state.wanted_tilt;
+}
+
+void Straighten() {
+    if (!can_turn()) return;
+    state.wanted_yaw = std::round(state.wanted_yaw / (2 * std::numbers::pi)) * 2 * std::numbers::pi;
+    state.wanted_tilt = usual_tilt;
+    last_yaw = 0;
+    last_tilt = usual_tilt;
+}
+
+Point Turned(double x, double y) noexcept { return state.active ? to_camera(x, y) : Point{x, y}; }
 
 void Zoom(double steps, double x, double y) {
     if (!state.active) return;
@@ -354,6 +464,17 @@ void Zoom(double steps, double x, double y) {
 }
 
 void TerrainChanged() noexcept { state.terrain_changed = true; }
+
+void NewMap() noexcept {
+    TerrainChanged();
+    state.new_map = true;
+    state.terrain_key = 0;
+    last_yaw = 0;
+    last_tilt = usual_tilt;
+    state.yaw = state.wanted_yaw = 0;
+    state.tilt = state.wanted_tilt = usual_tilt;
+    aim(0, usual_tilt);
+}
 
 static double land(double map_x, double map_y) {
     const auto& terrain = state.terrain;
@@ -376,7 +497,8 @@ double Height(double map_x, double map_y) {
 }
 
 Spot Project(double map_x, double map_y, double height) {
-    const double x = map_x - state.target.x, y = map_y - state.target.y, z = height - state.level;
+    const auto [x, y] = to_camera(map_x - state.target.x, map_y - state.target.y);
+    const double z = height - state.level;
     const double depth = std::max(distance() - y * lean - z * rise, distance() * nearest);
     const double scale = state.focal / depth;
     return {state.width / 2.0 + x * scale, state.height / 2.0 - (z * lean - y * rise) * scale, scale, depth};
@@ -431,12 +553,21 @@ void BeginScene() {
     if (!state.active) return;
     refresh_terrain();
     look_around();
-    if (state.zoom != state.wanted_zoom) {
+    const bool zooms = state.zoom != state.wanted_zoom, turns = state.yaw != state.wanted_yaw || state.tilt != state.wanted_tilt;
+    if (turns || zooms) {
         const auto before = on_level(state.zoom_at.x, state.zoom_at.y);
-        state.zoom = std::abs(state.wanted_zoom - state.zoom) < 0.004 ? state.wanted_zoom : std::lerp(state.zoom, state.wanted_zoom, 0.3);
-        const auto after = on_level(state.zoom_at.x, state.zoom_at.y);
-        state.target.x += before.x - after.x;
-        state.target.y += before.y - after.y;
+        const auto approach = [](double& value, double goal, double near, double part) { value = std::abs(goal - value) < near ? goal : std::lerp(value, goal, part); };
+        approach(state.zoom, state.wanted_zoom, 0.004, 0.3);
+        if (zooms) {
+            const auto after = on_level(state.zoom_at.x, state.zoom_at.y);
+            state.target.x += before.x - after.x;
+            state.target.y += before.y - after.y;
+            if (can_turn()) state.wanted_tilt = std::min(state.wanted_tilt, lowest_view(state.wanted_zoom));
+        }
+        approach(state.yaw, state.wanted_yaw, 0.001, 0.4);
+        approach(state.tilt, state.wanted_tilt, 0.001, 0.4);
+        if (can_turn()) state.tilt = std::min(state.tilt, lowest_view(state.zoom));
+        aim(state.yaw, state.tilt);
         int x{}, y{};
         give_view(x, y);
         view_pixel_origin = {x, y};
@@ -459,6 +590,17 @@ void BeginScene() {
     const auto now = std::chrono::steady_clock::now();
     state.seconds = std::min(0.25, std::chrono::duration<double>(now - state.clock).count());
     state.clock = now;
+}
+
+static Air air_of(std::string_view landscape) {
+    const auto is = [&](std::string_view name) {
+        return std::ranges::equal(landscape, name, {}, [](char c) { return std::tolower(static_cast<unsigned char>(c)); });
+    };
+    if (is("snow")) return {{1.24F, 1.18F, 1.09F}, {0.27F, 0.33F, 0.43F}, {0.22F, 0.23F, 0.26F}, {0.74F, 0.80F, 0.88F, 0.45F}};
+    if (is("jungle")) return {{1.32F, 1.19F, 0.94F}, {0.24F, 0.32F, 0.33F}, {0.14F, 0.14F, 0.08F}, {0.55F, 0.63F, 0.58F, 0.50F}};
+    if (is("barren")) return {{1.40F, 1.17F, 0.88F}, {0.28F, 0.30F, 0.36F}, {0.23F, 0.16F, 0.10F}, {0.80F, 0.65F, 0.48F, 0.60F}};
+    if (is("alien")) return {{1.20F, 1.10F, 1.18F}, {0.27F, 0.28F, 0.43F}, {0.17F, 0.11F, 0.19F}, {0.52F, 0.45F, 0.64F, 0.55F}};
+    return {};
 }
 
 // What the sun sees: all the camera does, with some room for what is just outside.
@@ -492,10 +634,21 @@ static void light_scene(Scene& scene) {
         scene.light[column * 4 + 3] = 0;
         scene.sun[column] = static_cast<float>(sun[column]);
     }
+    const auto here = to_camera(sun[0], sun[1]);
+    scene.sun_here[0] = static_cast<float>(here.x);
+    scene.sun_here[1] = static_cast<float>(sun[2] * lean - here.y * rise);
+    scene.sun_here[2] = static_cast<float>(sun[2] * rise + here.y * lean);
     scene.light[12] = static_cast<float>(-centre[0] / half[0]);
     scene.light[13] = static_cast<float>(-centre[1] / half[1]);
     scene.light[14] = static_cast<float>(middle_depth / deep);
     scene.light[15] = 1;
+    scene.air = air_of(scenario_paths.terrain_name);
+    scene.far = static_cast<float>(distance() / tile);
+    const auto turned = [now = std::chrono::duration<double>(state.clock.time_since_epoch()).count()](double speed) { return static_cast<float>(std::fmod(now * speed, 1.0)); };
+    scene.drift[0] = turned(-0.0060);
+    scene.drift[1] = turned(-0.0025);
+    scene.drift[2] = turned(0.021);
+    scene.drift[3] = turned(0.013);
     const auto eye = eye_ground();
     scene.eye[0] = static_cast<float>(eye.x / tile);
     scene.eye[1] = static_cast<float>(eye.y / tile);
@@ -504,14 +657,15 @@ static void light_scene(Scene& scene) {
 
 // The corners of everything soft, turned to the camera and in order.
 static void place_puffs(Scene& scene) {
-    std::ranges::stable_sort(scene.puffs, {}, [](const Puff& p) { return p.flat ? -1e6F : static_cast<float>(p.y * lean + p.z * rise); });
+    std::ranges::stable_sort(scene.puffs, {}, [](const Puff& p) { return p.flat ? -1e6F : static_cast<float>(to_camera(p.x, p.y).y * lean + p.z * rise); });
     for (const auto& p : scene.puffs) {
         const double far = std::max(1.0, p.size + std::hypot(p.along[0], p.along[1], p.along[2]) + 0.5);
         const auto middle = Project(p.x * tile, p.y * tile, p.z * tile);
         const double room = far * tile * middle.scale;
         if (middle.x < -room || middle.y < -room || middle.x > state.width + room || middle.y > state.height + room) continue;
         double c = std::cos(p.turn), s = std::sin(p.turn), wide = p.size, high = p.size;
-        const double right = p.along[0], up = -p.along[1] * rise + p.along[2] * lean; // As the camera sees it.
+        const auto along = to_camera(p.along[0], p.along[1]);
+        const double right = along.x, up = -along.y * rise + p.along[2] * lean; // As the camera sees it.
         if (const double length = std::hypot(right, up); p.along[0] != 0 || p.along[1] != 0 || p.along[2] != 0) {
             c = length > 0.001 ? right / length : 1;
             s = length > 0.001 ? up / length : 0;
@@ -527,8 +681,9 @@ static void place_puffs(Scene& scene) {
                 out.y = static_cast<float>(p.y - y);
                 out.z = static_cast<float>(Height(out.x * tile, out.y * tile) / tile + 0.1);
             } else {
-                out.x = static_cast<float>(p.x + x);
-                out.y = static_cast<float>(p.y - y * rise + closer * lean);
+                const auto way = to_map(x, closer * lean - y * rise);
+                out.x = static_cast<float>(p.x + way.x);
+                out.y = static_cast<float>(p.y + way.y);
                 out.z = static_cast<float>(p.z + y * lean + closer * rise);
             }
             constexpr double inset = 1 - 2.0 / 128;
@@ -556,6 +711,31 @@ static void choose_lamps(Scene& scene) {
     if (scene.lamps.size() > max_lamps) scene.lamps.resize(max_lamps);
 }
 
+// Little light gets to the ground close around and under things.
+static void shade_feet() {
+    static Slot slot;
+    static std::uint32_t pages = 0;
+    if (pages != state.generation || slot.page < 0) {
+        pages = state.generation;
+        constexpr int side = 64;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(side) * side);
+        for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+                const double far = std::hypot(i - 31.5, j - 31.5) / 30, left = std::max(0.0, 1 - far * far);
+                const auto value = static_cast<std::uint32_t>(std::lround(127.5 * (1 - 0.42 * left * left)));
+                pixels[static_cast<std::size_t>(j) * side + i] = 0xFF000000U | value * 0x010101U;
+            }
+        slot = AddPicture(side, side, std::move(pixels));
+    }
+    state.lies = true;
+    for (const auto& body : state.bodies) {
+        if (body.lift > 0.05 || body.model < 0) continue;
+        const double half = body.radius * tile * 1.15;
+        // Without its outermost pixels, which would mix with the next picture.
+        DrawTurned(Paint::Light, {slot.page, slot.x + 1, slot.y + 1, slot.width - 2, slot.height - 2}, body.x - half - view_pixel_origin.x, body.y - half - view_pixel_origin.y + top_bar, 2 * half, 2 * half, {{0, 0}, {1, 0}, {0, 1}});
+    }
+}
+
 void FinishScene() {
     if (!state.active) return;
     auto& scene = state.building;
@@ -566,8 +746,9 @@ void FinishScene() {
     const double n = distance() * nearest, f = distance() * furthest;
     const double sx = 2 * state.focal / state.width * tile, sy = 2 * state.focal / state.height * tile;
     const double tx = state.target.x / tile, ty = state.target.y / tile, tz = state.level / tile;
-    const double depth[4]{0, -lean * tile, -rise * tile, distance() + (ty * lean + tz * rise) * tile};
-    const double across[4]{sx, 0, 0, -sx * tx}, up[4]{0, -sy * rise, sy * lean, sy * (ty * rise - tz * lean)};
+    const auto here = to_camera(tx, ty);
+    const double depth[4]{turn_s * lean * tile, -turn_c * lean * tile, -rise * tile, distance() + (here.y * lean + tz * rise) * tile};
+    const double across[4]{sx * turn_c, sx * turn_s, 0, -sx * here.x}, up[4]{sy * turn_s * rise, -sy * turn_c * rise, sy * lean, sy * (here.y * rise - tz * lean)};
     for (int column = 0; column < 4; ++column) {
         auto* out = scene.matrix + column * 4;
         out[0] = static_cast<float>(across[column]);
@@ -584,7 +765,10 @@ void FinishScene() {
     scene.right = std::min(map_width(), scene.left + (state.box.width + 23) / 24 + 1);
     scene.bottom = std::min(map_height(), scene.top + (state.box.height + 23) / 24 + 1);
     scene.ripple_scale = static_cast<float>(state.scale * state.zoom);
+    scene.turn[0] = static_cast<float>(turn_c);
+    scene.turn[1] = static_cast<float>(turn_s);
     scene.models = ShowsModels();
+    if (scene.models) shade_feet();
     scene.expected = state.expected;
     scene.puffs.clear();
     scene.lamps.clear();
@@ -688,8 +872,12 @@ void Draw(Paint paint, const Slot& slot, double left, double top, double width, 
         const auto a = corner(left, top), d = corner(left + width, top + height);
         if (d.x < 0 || d.y < 0 || a.x > state.width || a.y > state.height) return;
         const double depth = foot.depth - (ShowsModels() ? reach_beside_models : reach), right = left + width, bottom = top + height;
-        quad(vertex(a, depth, u, v, left, top), vertex({d.x, a.y, 1, 0}, depth, u_end, v, right, top),
-             vertex({a.x, d.y, 1, 0}, depth, u, v_end, left, bottom), vertex(d, depth, u_end, v_end, right, bottom));
+        const auto part = [&](const Spot& spot, double pu, double pv, double x, double y) { // Its fog is that of the ground behind it.
+            const auto way = to_map(x - state.footing.x, y - state.footing.y);
+            return vertex(spot, depth, pu, pv, state.footing.x + way.x, state.footing.y + way.y);
+        };
+        quad(part(a, u, v, left, top), part({d.x, a.y, 1, 0}, u_end, v, right, top),
+             part({a.x, d.y, 1, 0}, u, v_end, left, bottom), part(d, u_end, v_end, right, bottom));
         add(paint, slot.page, 6);
         if (paint == Paint::Picture)
             state.standing.push_back({static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(d.x), static_cast<float>(d.y),
@@ -705,7 +893,7 @@ void DrawTurned(Paint paint, const Slot& slot, double left, double top, double w
     const auto middle = Project(left + width / 2 + origin_x, top + height / 2 + origin_y);
     const double reach_x = width * middle.scale, reach_y = height * middle.scale;
     if (middle.x + reach_x < 0 || middle.y + reach_y < 0 || middle.x - reach_x > state.width || middle.y - reach_y > state.height) return;
-    constexpr double cell = 8;
+    const double cell = std::max({8.0, width / 6, height / 6}) < 12 ? 8 : 12;
     const int columns = std::clamp(static_cast<int>(std::ceil(width / cell)), 1, 64), rows = std::clamp(static_cast<int>(std::ceil(height / cell)), 1, 64);
     static std::vector<Vertex> grid;
     grid.clear();
@@ -873,7 +1061,7 @@ void Place(const Figure& figure) {
     const auto spot = Project(base.x * tile, base.y * tile, base.z * tile);
     // What is outside can still throw a shadow into the picture.
     const double radius = models::Get(entry.model).radius * tile * spot.scale, shadow = radius + 1.5 * tile * spot.scale;
-    if (spot.x < -shadow || spot.y < -shadow || spot.x > state.width + radius || spot.y > state.height + radius) return;
+    if (spot.x < -shadow || spot.y < -shadow || spot.x > state.width + shadow || spot.y > state.height + shadow) return;
 
     double heading = figure.heading, size = 1;
     if (entry.role == models::Role::Scenery) {
@@ -901,7 +1089,7 @@ void Place(const Figure& figure) {
     instance.model = entry.model;
     instance.nature = entry.nature && mesh->parts == 1;
     instance.pose = scene.poses.size();
-    instance.seen = spot.x > -radius && spot.y > -radius;
+    instance.seen = spot.x > -radius && spot.y > -radius && spot.x < state.width + radius && spot.y < state.height + radius;
     instance.cut = mesh->states[pose].cut;
     instance.burn = mesh->states[pose].burn;
     scene.poses.insert(scene.poses.end(), motion.parts.begin(), motion.parts.end());

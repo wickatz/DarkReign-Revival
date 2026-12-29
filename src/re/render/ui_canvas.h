@@ -20,6 +20,7 @@ namespace dk::ui_canvas {
 struct MapScale {
     int scale = 1, shrink = 1;
     bool editor = false; // Use hd_battle at the original size too, and the menus' typefaces.
+    int plain = 0; // For the editor in three dimensions, which has a zoom of its own.
     bool operator==(const MapScale&) const = default;
 };
 // The scale `zoom` steps out from `scale`, counting from 1.

@@ -84,6 +84,8 @@ void IGI_DisplayEditZone(int index);
 void IGI_DisplayTextWndZone(int index);
 void IGI_DisplayBuildingPreview();
 void IGI_DisplayTrailOnMiniMap(const TRAIL* trail, std::uint8_t style);
+// Scan codes, or 0. Turns while they are held.
+void IGI_TurnCameraByKeys(int left, int right, int down, int up);
 void IGI_DoEdgeScroll(int left, int right, int top, int bottom);
 void IGI_DisplayGridOnMap();
 void IGI_UpdateGameView();

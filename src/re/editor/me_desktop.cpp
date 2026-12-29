@@ -1,6 +1,9 @@
 #include "editor/me_desktop.h"
 #include "editor/me_layout.h"
 #include "render/ui_canvas.h"
+#include "io/tftact.h"
+#include "render/video.h"
+#include "render/view3d.h"
 #include "core/method_table.h"
 #ifndef _WIN32
 #include "platform/dk_platform_posix.h"
@@ -399,6 +402,8 @@ void DesktopKeyUpdate(DesktopKey* key, Mouse*) {
             refresh_editor();
             break;
         case 0x31: editor_method(&::dk::me_menu_file::CreateScenarioFile); break;
+        case 0x35: view3d::Straighten(); break;
+        case 0x3E: Textfile_SaveBattleView(Video_NextBattleView()); break;
         case 0x39: {
             auto* brush = active_editor_brush;
             method<void (*)(void*, void*, int)>(brush, 0x5C)(brush, nullptr, 1);
@@ -566,11 +571,13 @@ void DesktopUpdate(Mouse* mouse) {
             do {
                 Map_DisplayMapView();
             } while (!Map_ReadyToDraw());
-            invoke(active_editor_brush, 0x2C);
+            const bool scene = ui_canvas::Scene();
+            if (!scene) invoke(active_editor_brush, 0x2C);
             Ovl_UpdateOverlayAndMiniBuildingVisibility();
             Ovl_ProcessOverlaysOnScreen();
             Sortdisp_DisplayLists();
             ui_canvas::BeginMapOverlay();
+            if (scene) invoke(active_editor_brush, 0x2C); // The ground is not a picture to draw on.
             if (g_editor_mode_flags & 0x10U) IGI_DisplayGridOnMap();
             if (g_editor_mode_flags & 0x20U) ShowMapAngles();
             if (g_editor_mode_flags & 8U) DrawAltitude(&me_editor_prefix(), nullptr);
@@ -585,6 +592,8 @@ void DesktopUpdate(Mouse* mouse) {
             brush_status(mouse, status, original_data::str_006000C0);
         }
     }
+    auto* desktop = editor_desktop();
+    if (!method<Layer* (*)(Desktop*, void*)>(desktop, 0x68)(desktop, nullptr)) IGI_TurnCameraByKeys(0x33, 0x34, 0xD1, 0xC9); // As in the game.
     if (editor_desktop()->pointer_leaf == map_editor.map_object ||
         !(reinterpret_cast<const DesktopMouseState*>(mouse)->buttons & 3U)) {
         ::dk::MeBigMap_EdgeScroll(

@@ -142,6 +142,8 @@ struct SdlState {
     sdl_video::ScalingFilter scaling_filter = sdl_video::ScalingFilter::Off;
     sdl_video::DisplaySettings windowed_settings;
     std::atomic<bool> mouse_released{false};
+    bool turning = false; // The middle button is held over the three-dimensional map.
+    int turned = 0;       // How far the mouse went meanwhile.
     Uint8 recapture_button = 0;
     int offscreen_depth = 8;
     int frame_width = 0;
@@ -789,7 +791,10 @@ void fit_window_to_display(bool contain_position, bool center_position = false) 
 }
 
 ui_canvas::MapScale map_scale() noexcept {
-    return g_sdl.editor_zoom ? ui_canvas::ZoomedOut(g_sdl.display_scale, g_sdl.editor_zoom) : ui_canvas::MapScale{g_sdl.display_scale};
+    if (!g_sdl.editor_zoom) return {g_sdl.display_scale};
+    auto result = ui_canvas::ZoomedOut(g_sdl.display_scale, g_sdl.editor_zoom);
+    result.plain = g_sdl.display_scale;
+    return result;
 }
 
 bool gameplay_frame_stale(int w, int h, int drawable_w, int drawable_h) {
@@ -1769,6 +1774,11 @@ bool Video_PumpEvents(bool wait_for_focus, void (*on_focus_change)(bool focused)
             break;
 #endif
         case SDL_MOUSEMOTION:
+            if (g_sdl.turning) { // The pointer waits while the camera turns.
+                g_sdl.turned += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
+                if (g_sdl.turned >= 4) view3d::Turn(event.motion.xrel * 0.006, -event.motion.yrel * 0.004);
+                break;
+            }
             if (event.motion.windowID == window_id && event.motion.which != SDL_TOUCH_MOUSEID &&
                 !Video_MouseReleased()) {
 #ifdef DARKREIGN_PORTMASTER
@@ -1797,13 +1807,23 @@ bool Video_PumpEvents(bool wait_for_focus, void (*on_focus_change)(bool focused)
             if (Video_MouseReleased()) {
                 if (pointer_inside_client()) g_sdl.recapture_button = event.button.button;
             } else if (event.button.button == SDL_BUTTON_MIDDLE && pointer_inside_client()) {
-                Video_ReleaseMouse();
+                if (ui_canvas::Scene() && view3d::CanTurn()) {
+                    g_sdl.turning = true;
+                    g_sdl.turned = 0;
+                } else {
+                    Video_ReleaseMouse();
+                }
             } else {
                 route_button(event);
             }
             break;
         case SDL_MOUSEBUTTONUP:
             if (event.button.which == SDL_TOUCH_MOUSEID) break;
+            if (g_sdl.turning && event.button.button == SDL_BUTTON_MIDDLE) {
+                g_sdl.turning = false;
+                if (g_sdl.turned < 4) Video_ReleaseMouse(); // Only a click.
+                break;
+            }
 #ifdef DARKREIGN_PORTMASTER
             if (touch.active() && event.button.button == SDL_BUTTON_LEFT) break;
 #endif

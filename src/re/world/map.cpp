@@ -356,7 +356,7 @@ std::int32_t Map_OnScreen(std::int32_t x, std::int32_t y) {
 }
 
 std::int32_t Map_GetMap(const char* filename) {
-    view3d::TerrainChanged();
+    view3d::NewMap();
     void* allocation = nullptr;
     bool recompute_shades = true;
     if (mapsetup_state()[0]) {

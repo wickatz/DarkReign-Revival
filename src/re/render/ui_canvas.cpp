@@ -836,6 +836,8 @@ bool Configure(int width, int height, int frame_w, int frame_h, MapScale wanted,
         view.scale_y = static_cast<double>(height) / frame_h;
         view.text_scale = view.scale_y;
         view.bounds = {0, 0, width, height};
+        const bool scene = view3d::Wanted() && full_color && (wanted.shrink <= 1 || wanted.plain);
+        if (scene && wanted.plain) { wanted.scale = wanted.plain; wanted.shrink = 1; }
         // The map must fill the smallest view the game supports.
         const int shrink = wanted.scale == 1 ? std::max(1, wanted.shrink) : 1;
         const int view_w = view.X(frame_w - side_bar), view_h = height - view.Y(top_bar);
@@ -845,7 +847,6 @@ bool Configure(int width, int height, int frame_w, int frame_h, MapScale wanted,
         state.editor = wanted.editor;
         state.map_w = (view_w + map_scale - 1) / map_scale * shrink + side_bar;
         state.map_h = (view_h + map_scale - 1) / map_scale * shrink + top_bar;
-        const bool scene = view3d::Wanted() && full_color && shrink == 1 && !wanted.editor;
         const int detail = std::max(2, map_scale); // Pixels for one of the game's at the normal zoom.
         if (scene) {
             const auto box = view3d::Configure(view_w, view_h, detail);
@@ -1225,6 +1226,13 @@ void Line(const Clip* clip, int x1, int y1, int x2, int y2, int color) {
     const bool draped = start.unclipped && !state.anchored; // Each end is at its own place on the ground.
     if (!draped && (x1 == x2 || y1 == y2)) {
         Box(clip, std::min(x1, x2), std::min(y1, y2), std::abs(x2 - x1) + 1, std::abs(y2 - y1) + 1, color);
+        return;
+    }
+    if (draped && state.editor && std::max(std::abs(x2 - x1), std::abs(y2 - y1)) > 24) { // Regions and brushes follow the land.
+        const int parts = (std::max(std::abs(x2 - x1), std::abs(y2 - y1)) + 23) / 24;
+        const auto between = [parts](int from, int to, int i) { return from + (to - from) * i / parts; };
+        for (int i = 0; i < parts; ++i)
+            Line(clip, between(x1, x2, i), between(y1, y2, i), between(x1, x2, i + 1), between(y1, y2, i + 1), color);
         return;
     }
     if (draped) {

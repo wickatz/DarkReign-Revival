@@ -6,6 +6,7 @@
 #include "editor/me_layout.h"
 #include "render/graph.h"
 #include "render/ui_canvas.h"
+#include "render/view3d.h"
 #include "platform/key.h"
 #include "world/map.h"
 #include "world/terrain.h"
@@ -41,6 +42,10 @@ XY screen_to_map(const mm_instant::NativePoint& point) {
     if (zoom > 1) {
         return {point.x * zoom + view_tile_x() * tile_size,
                 (point.y - map_screen_top) * zoom + view_tile_y() * tile_size};
+    }
+    if (ui_canvas::Scene()) {
+        const auto place = ui_canvas::MapPoint(point.x, point.y);
+        return {std::clamp(place.x, 0, std::max(0, map_width() * tile_size - 1)), std::clamp(place.y, 0, std::max(0, map_height() * tile_size - 1))};
     }
     if (ui_canvas::Active()) {
         // The view may be larger than the map.
@@ -125,13 +130,17 @@ void MeBigMap_MoveTo(MeBigMap* map, void*, int x, int y) {
 }
 
 void MeBigMap_MoveBy(MeBigMap* map, void*, int dx, int dy) {
+    if (ui_canvas::Scene()) {
+        Map_ScrollBy(map_distance(dx), map_distance(dy));
+        return;
+    }
     MeBigMap_MoveTo(map, nullptr, view_x() + map_distance(dx), view_y() + map_distance(dy));
 }
 
 int MeBigMap_EdgeScroll(MeBigMap* map, void*, const MeMouse* mouse,
                                   int top, int left, int bottom, int right) {
-    const int old_x = view_x();
-    const int old_y = view_y();
+    const auto place = [] { return ui_canvas::Scene() ? view3d::Centre() : view3d::Point{static_cast<double>(view_x()), static_cast<double>(view_y())}; };
+    const auto old = place();
     const int step = map->edge_speed;
     if (mouse->position.x <= left || Key_Pressed(0x4B) || Key_Pressed(0xCB)) {
         MeBigMap_MoveBy(map, nullptr, -step, 0);
@@ -143,7 +152,8 @@ int MeBigMap_EdgeScroll(MeBigMap* map, void*, const MeMouse* mouse,
     } else if (mouse->position.y >= bottom || Key_Pressed(0x50) || Key_Pressed(0xD0)) {
         MeBigMap_MoveBy(map, nullptr, 0, step);
     }
-    const bool moved = old_x != view_x() || old_y != view_y();
+    const auto now = place();
+    const bool moved = old.x != now.x || old.y != now.y;
     map->edge_speed = moved ? (std::min)(map->edge_speed + 1, 24) : 4;
     return moved;
 }

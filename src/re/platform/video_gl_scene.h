@@ -32,6 +32,7 @@ private:
     void DrawModels(const view3d::Scene& scene);
     void DrawPuffs(const view3d::Scene& scene);
     void SetLamps(unsigned program, const view3d::Scene& scene);
+    void SetDaylight(unsigned program, const view3d::Scene& scene, int unit);
     struct Shape {
         unsigned vertices{}, indices{};
         int count{}, parts{}, copies{}; // Indices for each of its copies, which take their place from u_parts.
@@ -71,7 +72,7 @@ private:
     std::vector<unsigned> chunks_; // One vertex buffer for each square of the map.
     unsigned indices_{}, vertices_{};
     int terrain_version_{}, chunk_columns_{}, chunk_rows_{};
-    unsigned ground_texture_{}, fog_texture_{};
+    unsigned ground_texture_{}, fog_texture_{}, air_{};
     int ground_width_{}, ground_height_{};
     unsigned ground_version_{};
     int fog_width_{}, fog_height_{};

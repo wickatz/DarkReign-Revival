@@ -7,6 +7,7 @@
 #include "render/models.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <set>
@@ -45,6 +46,18 @@ constexpr const char* sunlight =
     "            smooth_shade(at.xy + vec2(-reach, reach), depth) + smooth_shade(at.xy + vec2(reach, reach), depth)) * 0.25;\n"
     "}\n";
 
+// The light and the air of a landscape. The picture has shapes of clouds in red, and waves in green and blue.
+constexpr const char* daylight =
+    "uniform sampler2D u_air;\n"
+    "uniform vec3 u_sunshine, u_sky, u_earth, u_eye;\n"
+    "uniform vec4 u_haze, u_drift;\n" // Colour and strength; how far clouds and waves have gone.
+    "uniform float u_far;\n" // From the camera to what it looks at.
+    "float clouds(vec2 at) {\n"
+    "    float shape = texture2D(u_air, at / 41.0 + u_drift.xy).r * 0.68 + texture2D(u_air, at / 13.0 + u_drift.xy * 2.0).r * 0.32;\n"
+    "    return 1.0 - 0.34 * smoothstep(0.50, 0.68, shape);\n"
+    "}\n"
+    "float haze(vec3 place) { return u_haze.a * (1.0 - exp(-max(0.0, length(u_eye - place) / u_far - 1.0))); }\n";
+
 // What fires and explosions add to the light.
 constexpr const char* lamplight =
     "uniform vec4 u_lamps[8];\n"
@@ -62,13 +75,14 @@ constexpr const char* lamplight =
 
 constexpr const char* ground_vertex =
     "#version 100\n"
-    "attribute vec3 a_position;\n"
+    "attribute vec3 a_position, a_lie;\n" // How steep it is to the east and south, and how much water it is.
     "uniform mat4 u_matrix;\n"
     "uniform mat4 u_light;\n"
     "uniform vec4 u_window;\n"
     "varying vec2 v_at;\n"
-    "varying vec3 v_sun, v_world;\n"
+    "varying vec3 v_sun, v_world, v_lie;\n"
     "void main() {\n"
+    "    v_lie = a_lie;\n"
     "    v_world = a_position;\n"
     "    v_sun = (u_light * vec4(a_position, 1.0)).xyz;\n"
     "    v_at = a_position.xy - u_window.xy;\n"
@@ -80,10 +94,11 @@ constexpr const char* ground_vertex =
 constexpr const char* ground_fragment =
     "uniform sampler2D u_ground, u_fog;\n"
     "uniform vec4 u_window, u_fog_place;\n"
-    "uniform vec2 u_ring;\n"
+    "uniform vec2 u_ring, u_map;\n"
     "uniform float u_detail, u_shadows;\n"
+    "uniform vec3 u_sun;\n"
     "varying vec2 v_at;\n"
-    "varying vec3 v_sun, v_world;\n"
+    "varying vec3 v_sun, v_world, v_lie;\n"
     "vec3 tile(vec2 at) {\n"
     "    vec2 ring = mod(at + mod(u_window.xy, u_ring), u_ring);\n"
     "    vec2 edge = vec2(0.5 / (24.0 * u_detail));\n"
@@ -101,9 +116,28 @@ constexpr const char* ground_fragment =
     "    float edge = 0.5 / (24.0 * u_detail);\n"
     "    c += jump(vec2(border.x, v_at.y), vec2(edge, 0.0), from.x < 0.0 ? 1.0 : -1.0, abs(from.x));\n"
     "    c += jump(vec2(v_at.x, border.y), vec2(0.0, edge), from.y < 0.0 ? 1.0 : -1.0, abs(from.y));\n"
-    "    if (u_shadows > 0.0) c *= mix(vec3(0.52, 0.47, 0.44), vec3(1.0), sunlight(v_sun, 0.0012));\n"
+    "    if (u_shadows > 0.0) {\n"
+    "        vec3 normal = normalize(vec3(-v_lie.xy, 1.0));\n"
+    "        float sun = sunlight(v_sun, 0.0012) * clouds(v_world.xy);\n"
+    // Its pictures already have some light and shade on them.
+    "        float slope = clamp(1.0 + 0.42 * (dot(normal, u_sun) / u_sun.z - 1.0), 0.62, 1.22);\n"
+    "        c *= mix(u_sky.bgr * 1.5, u_sunshine.bgr / 1.17 * slope, sun);\n"
+    "        float water = smoothstep(0.55, 0.95, v_lie.z);\n"
+    "        if (water > 0.0) {\n"
+    "            vec2 wave = texture2D(u_air, v_world.xy / 5.3 + u_drift.zw).gb + texture2D(u_air, v_world.yx / 3.7 - u_drift.zw * 1.3).bg - 1.0;\n"
+    "            vec3 surface = normalize(vec3(wave * 1.1, 1.0)), eye = normalize(u_eye - v_world);\n"
+    "            float glint = pow(max(dot(surface, normalize(eye + u_sun)), 0.0), 34.0) * sun;\n"
+    "            float mirror = 0.05 + 0.6 * pow(1.0 - max(dot(surface, eye), 0.0), 3.0);\n"
+    "            c = mix(c, c * (1.0 + 0.35 * (wave.x + wave.y)) + (sqrt(u_sky) * mirror * 0.6 + u_sunshine * glint * 0.8).bgr, water);\n"
+    "        }\n"
+    "        float top = max(c.r, max(c.g, c.b));\n"
+    "        if (top > 0.72) c *= (0.72 + 0.25 * (1.0 - exp((0.72 - top) / 0.40))) / top;\n" // Snow keeps its shape in the sun.
+    "        c = mix(c, u_haze.bgr, haze(v_world));\n"
+    "    }\n"
     "    if (u_lit > 0.0) c += (c + 0.04) * lamplight(v_world, vec3(0.0, 0.0, 1.0), 0.35).bgr;\n"
-    "    c *= 1.0 - texture2D(u_fog, (v_at + u_window.xy - u_fog_place.xy) / u_fog_place.zw).r;\n"
+    // The outermost pixels of the fog can be missing.
+    "    vec2 fog = clamp((clamp(v_world.xy, vec2(0.1), u_map - 0.1) - u_fog_place.xy) / u_fog_place.zw, 0.002, 0.998);\n"
+    "    c *= 1.0 - texture2D(u_fog, fog).r;\n"
     "    gl_FragColor = vec4(c, 1.0);\n"
     "}\n";
 
@@ -138,7 +172,7 @@ constexpr const char* model_vertex =
 constexpr const char* model_fragment =
     "uniform sampler2D u_color, u_surface, u_normal, u_fog;\n"
     "uniform vec4 u_fog_place, u_tint[3];\n"
-    "uniform vec3 u_team, u_sun, u_eye;\n"
+    "uniform vec3 u_team, u_sun;\n"
     "uniform vec3 u_state;\n" // Opacity, cut, burn.
     "varying vec2 v_uv;\n"
     "varying vec3 v_world, v_sun, v_turn_x, v_turn_y, v_turn_z;\n"
@@ -168,18 +202,18 @@ constexpr const char* model_fragment =
     "    }\n"
     "    vec3 eye = normalize(u_eye - v_world);\n"
     "    float facing = dot(normal, u_sun), sun = max(facing, 0.0);\n"
-    "    if (sun > 0.0) sun *= sunlight(v_sun, 0.0009 + 0.0012 * (1.0 - facing));\n"
-    "    vec3 sky = mix(vec3(0.15, 0.12, 0.10), vec3(0.27, 0.31, 0.38), normal.z * 0.5 + 0.5);\n"
+    "    if (sun > 0.0) sun *= sunlight(v_sun, 0.0009 + 0.0012 * (1.0 - facing)) * clouds(v_world.xy);\n"
+    "    vec3 sky = mix(u_earth, u_sky, normal.z * 0.5 + 0.5);\n"
     "    float sharp = 1.0 - surface.g, power = 4.0 + 90.0 * sharp * sharp;\n"
     "    float shine = pow(max(dot(normal, normalize(eye + u_sun)), 0.0), power) * (0.05 + sharp * sharp * 0.9);\n"
     "    float rim = pow(1.0 - max(dot(normal, eye), 0.0), 4.0) * sharp;\n"
     "    vec3 metal = mix(vec3(0.35), color * 1.6 + 0.12, surface.b);\n"
-    "    vec3 light = color * (sky + vec3(1.28, 1.17, 1.02) * sun) + metal * (shine * sun * 2.2 + rim * 0.35 * sky);\n"
+    "    vec3 light = color * (sky + u_sunshine * sun) + metal * (shine * sun * 2.2 + rim * 0.35 * sky);\n"
     "    if (u_lit > 0.0) light += (color + 0.02) * lamplight(v_world, normal, 0.15) * 2.2;\n"
     "    float top = max(light.r, max(light.g, light.b));\n"
     "    if (top > 0.6) light *= (1.0 - 0.4 * exp((0.6 - top) / 0.4)) / top;\n" // Bright colours keep their hue.
     "    if (u_state.y < 50.0) light = mix(light, vec3(0.9, 0.42, 0.06), smoothstep(-0.05, -0.01, over) * (1.0 - abs(normal.z)) * 0.8);\n"
-    "    light = sqrt(light);\n"
+    "    light = mix(sqrt(light), u_haze.rgb, haze(v_world));\n"
     "    light = vec3(dot(u_tint[0], vec4(light, 1.0)), dot(u_tint[1], vec4(light, 1.0)), dot(u_tint[2], vec4(light, 1.0)));\n"
     "    light *= 1.0 - texture2D(u_fog, (v_world.xy - u_fog_place.xy) / u_fog_place.zw).r;\n"
     // The trodden earth around a building runs out into the ground.
@@ -241,6 +275,7 @@ constexpr const char* puff_vertex =
 
 constexpr const char* puff_fragment =
     "uniform sampler2D u_sheet, u_fog;\n"
+    "uniform vec3 u_sun_here;\n"
     "varying vec2 v_uv, v_fog;\n"
     "varying vec4 v_look, v_color;\n"
     "varying vec3 v_light;\n"
@@ -251,7 +286,7 @@ constexpr const char* puff_fragment =
     "    vec2 n = t.rg * 2.0 - 1.0;\n"
     "    vec3 normal = vec3(n.x * v_look.z - n.y * v_look.w, n.x * v_look.w + n.y * v_look.z, 0.0);\n"
     "    normal.z = sqrt(max(0.0, 1.0 - dot(normal.xy, normal.xy)));\n"
-    "    float sun = max(0.0, dot(normal, vec3(-0.582, 0.673, 0.457)));\n"
+    "    float sun = max(0.0, dot(normal, u_sun_here));\n"
     "    float heat = v_look.x * body * (0.45 + 0.95 * t.b);\n"
     "    vec3 glow = 1.0 - exp(-v_light * heat * heat);\n"
     "    float cover = body * v_color.a;\n"
@@ -267,12 +302,13 @@ constexpr const char* light_fragment =
 
 constexpr const char* ripple_fragment =
     "uniform sampler2D u_picture, u_behind;\n"
-    "uniform vec2 u_shift;\n"
+    "uniform vec2 u_shift, u_turn;\n"
     "varying vec2 v_uv, v_screen;\n"
     "void main() {\n"
     "    vec4 c = texture2D(u_picture, v_uv);\n"
     "    if (c.a < 0.5) discard;\n"
-    "    vec2 from = v_screen + (c.bg * 255.0 - 128.0) * u_shift;\n"
+    "    vec2 way = c.bg * 255.0 - 128.0;\n"
+    "    vec2 from = v_screen + vec2(way.x * u_turn.x + way.y * u_turn.y, way.y * u_turn.x - way.x * u_turn.y) * u_shift;\n"
     "    gl_FragColor = vec4(texture2D(u_behind, clamp(from, 0.001, 0.999)).rgb * c.r * 2.0, 1.0);\n"
     "}\n";
 
@@ -351,16 +387,44 @@ unsigned new_texture(const GlesFunctions& api, GLenum format, int width, int hei
     return texture;
 }
 
+// A picture that repeats, for daylight.
+std::vector<std::uint8_t> air_picture(int side) {
+    const auto noise = [](int x, int y, int cells, unsigned seed) {
+        auto value = static_cast<unsigned>((x % cells + cells) % cells) * 374761393U + static_cast<unsigned>((y % cells + cells) % cells) * 668265263U + seed * 2246822519U;
+        value = (value ^ value >> 13) * 1274126177U;
+        return static_cast<double>((value ^ value >> 16) & 0xFFFFU) / 65535;
+    };
+    const auto layer = [&](double x, double y, int cells, unsigned seed) {
+        const int i = static_cast<int>(std::floor(x * cells)), j = static_cast<int>(std::floor(y * cells));
+        const auto soft = [](double t) { return t * t * (3 - 2 * t); };
+        const double u = soft(x * cells - i), v = soft(y * cells - j);
+        return std::lerp(std::lerp(noise(i, j, cells, seed), noise(i + 1, j, cells, seed), u), std::lerp(noise(i, j + 1, cells, seed), noise(i + 1, j + 1, cells, seed), u), v);
+    };
+    const auto sum = [&](double x, double y, int cells, unsigned seed) {
+        return layer(x, y, cells, seed) * 0.5 + layer(x, y, cells * 2, seed + 1) * 0.27 + layer(x, y, cells * 4, seed + 2) * 0.15 + layer(x, y, cells * 8, seed + 3) * 0.08;
+    };
+    std::vector<std::uint8_t> out;
+    out.reserve(static_cast<std::size_t>(side) * side * 4);
+    const auto byte = [](double value) { return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255)); };
+    for (int j = 0; j < side; ++j)
+        for (int i = 0; i < side; ++i) {
+            const double x = static_cast<double>(i) / side, y = static_cast<double>(j) / side, near = 1.0 / side;
+            const auto wave = [&](double a, double b) { return sum(a, b, 9, 40); };
+            out.insert(out.end(), {byte(sum(x, y, 4, 7)), byte(0.5 + (wave(x + near, y) - wave(x - near, y)) * 4), byte(0.5 + (wave(x, y + near) - wave(x, y - near)) * 4), 255});
+        }
+    return out;
+}
+
 } // namespace
 
 bool SceneRenderer::Prepare() {
     if (prepared_ || failed_) return prepared_;
-    ground_.id = build(api_, ground_vertex, std::string(sunlight) + lamplight + ground_fragment);
+    ground_.id = build(api_, ground_vertex, std::string(sunlight) + daylight + lamplight + ground_fragment);
     picture_.id = build(api_, picture_vertex, picture_fragment);
     light_.id = build(api_, picture_vertex, light_fragment);
     ripple_.id = build(api_, picture_vertex, ripple_fragment);
     copy_.id = build(api_, picture_vertex, copy_fragment);
-    model_.id = build(api_, model_vertex, std::string(sunlight) + lamplight + model_fragment);
+    model_.id = build(api_, model_vertex, std::string(sunlight) + daylight + lamplight + model_fragment);
     puff_.id = build(api_, puff_vertex, puff_fragment);
     shadow_.id = build(api_, model_vertex, shadow_fragment);
     failed_ = !model_.id || !puff_.id || !shadow_.id || !ground_.id || !picture_.id || !light_.id || !ripple_.id || !copy_.id;
@@ -370,13 +434,13 @@ bool SceneRenderer::Prepare() {
         int unit = 0;
         for (const auto* name : names) api_.glUniform1i(api_.glGetUniformLocation(program.id, name), unit++);
     };
-    units(ground_, {"u_ground", "u_fog", "u_shadow"});
+    units(ground_, {"u_ground", "u_fog", "u_shadow", "u_air"});
     units(picture_, {"u_picture", "u_fog"});
     units(puff_, {"u_sheet", "u_fog"});
     units(light_, {"u_picture"});
     units(ripple_, {"u_picture", "u_behind"});
     units(copy_, {"u_picture"});
-    units(model_, {"u_color", "u_surface", "u_normal", "u_fog", "u_shadow"});
+    units(model_, {"u_color", "u_surface", "u_normal", "u_fog", "u_shadow", "u_air"});
     const auto places = [&](unsigned id) {
         const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(id, name); };
         Places out{uniform("u_parts"), uniform("u_model"), uniform("u_state"), uniform("u_copied"), uniform("u_team"), uniform("u_tint"), {}};
@@ -386,6 +450,11 @@ bool SceneRenderer::Prepare() {
     };
     model_places_ = places(model_.id);
     shadow_places_ = places(shadow_.id);
+    constexpr int air_side = 256;
+    air_ = new_texture(api_, GL_RGBA, air_side, air_side);
+    api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    api_.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    api_.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, air_side, air_side, GL_RGBA, GL_UNSIGNED_BYTE, air_picture(air_side).data());
     std::vector<std::uint16_t> indices;
     indices.reserve(static_cast<std::size_t>(chunk_side) * chunk_side * 6);
     for (int y = 0; y < chunk_side; ++y)
@@ -436,8 +505,12 @@ void SceneRenderer::UploadTerrain(view3d::Terrain& terrain) {
         for (int j = 0; j < chunk_points; ++j) {
             for (int i = 0; i < chunk_points; ++i) {
                 const int x = std::min(column * chunk_side + i, width), y = std::min(row * chunk_side + j, height);
-                points.insert(points.end(), {static_cast<float>(x) / view3d::subdivisions, static_cast<float>(y) / view3d::subdivisions,
-                                             terrain.heights[static_cast<std::size_t>(y) * (width + 1) + x]});
+                const auto height_at = [&](int a, int b) { return terrain.heights[static_cast<std::size_t>(std::clamp(b, 0, height)) * (width + 1) + std::clamp(a, 0, width)]; };
+                constexpr float steps = view3d::subdivisions / 2.0F;
+                const int cell_x = (x + view3d::subdivisions / 2) / view3d::subdivisions, cell_y = (y + view3d::subdivisions / 2) / view3d::subdivisions;
+                points.insert(points.end(), {static_cast<float>(x) / view3d::subdivisions, static_cast<float>(y) / view3d::subdivisions, height_at(x, y),
+                                             (height_at(x + 1, y) - height_at(x - 1, y)) * steps, (height_at(x, y + 1) - height_at(x, y - 1)) * steps,
+                                             terrain.water.empty() ? 0.0F : terrain.water[static_cast<std::size_t>(cell_y) * (terrain.columns + 1) + cell_x] / 255.0F});
             }
         }
         api_.glBindBuffer(GL_ARRAY_BUFFER, chunks_[static_cast<std::size_t>(row) * chunk_columns_ + column]);
@@ -446,8 +519,8 @@ void SceneRenderer::UploadTerrain(view3d::Terrain& terrain) {
     if (terrain_version_ == terrain.version) {
         std::set<std::pair<int, int>> touched; // A new crater changes only a few.
         for (const auto& area : terrain.changed)
-            for (int row = std::max(0, (area.top - 1) / chunk_side); row <= area.bottom / chunk_side && row < chunk_rows_; ++row)
-                for (int column = std::max(0, (area.left - 1) / chunk_side); column <= area.right / chunk_side && column < chunk_columns_; ++column) touched.emplace(row, column);
+            for (int row = std::max(0, (area.top - 2) / chunk_side); row <= (area.bottom + 1) / chunk_side && row < chunk_rows_; ++row)
+                for (int column = std::max(0, (area.left - 2) / chunk_side); column <= (area.right + 1) / chunk_side && column < chunk_columns_; ++column) touched.emplace(row, column);
         for (const auto& [row, column] : touched) upload(row, column);
         terrain.changed.clear();
         return;
@@ -529,12 +602,15 @@ void SceneRenderer::DrawGround(const view3d::Scene& scene) {
                      static_cast<float>(scene.right - scene.left), static_cast<float>(scene.bottom - scene.top));
     api_.glUniform4f(uniform("u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
     api_.glUniform2f(uniform("u_ring"), static_cast<float>(ground_width_ / ground.side), static_cast<float>(ground_height_ / ground.side));
+    api_.glUniform2f(uniform("u_map"), static_cast<float>(view3d::Ground().columns), static_cast<float>(view3d::Ground().rows));
     api_.glUniform1f(uniform("u_detail"), static_cast<float>(ground.side) / 24);
     const bool shadows = scene.models && shadow_map_;
     api_.glUniform1f(uniform("u_shadows"), shadows ? 1.0F : 0.0F);
     api_.glUniform1f(uniform("u_shadow_side"), static_cast<float>(view3d::shadow_side));
     api_.glUniformMatrix4fv(uniform("u_light"), 1, GL_FALSE, scene.light);
     SetLamps(id, scene);
+    SetDaylight(id, scene, 3);
+    api_.glUniform3fv(uniform("u_sun"), 1, scene.sun);
     api_.glActiveTexture(GL_TEXTURE2);
     api_.glBindTexture(GL_TEXTURE_2D, shadows ? shadow_map_ : fog_texture_);
     api_.glActiveTexture(GL_TEXTURE1);
@@ -545,17 +621,22 @@ void SceneRenderer::DrawGround(const view3d::Scene& scene) {
     api_.glDepthFunc(GL_LEQUAL);
     api_.glDepthMask(GL_TRUE);
     const auto position = static_cast<GLuint>(api_.glGetAttribLocation(id, "a_position"));
+    const auto lie = static_cast<GLuint>(api_.glGetAttribLocation(id, "a_lie"));
     api_.glEnableVertexAttribArray(position);
+    api_.glEnableVertexAttribArray(lie);
     api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices_);
     for (int row = std::max(0, scene.top / chunk); row < chunk_rows_ && row * chunk < scene.bottom; ++row) {
         for (int column = std::max(0, scene.left / chunk); column < chunk_columns_ && column * chunk < scene.right; ++column) {
             api_.glBindBuffer(GL_ARRAY_BUFFER, chunks_[static_cast<std::size_t>(row) * chunk_columns_ + column]);
-            api_.glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+            constexpr GLsizei stride = 6 * sizeof(float);
+            api_.glVertexAttribPointer(position, 3, GL_FLOAT, GL_FALSE, stride, nullptr);
+            api_.glVertexAttribPointer(lie, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(3 * sizeof(float)));
             api_.glDrawElements(GL_TRIANGLES, chunk_side * chunk_side * 6, GL_UNSIGNED_SHORT, nullptr);
         }
     }
     api_.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     api_.glDisableVertexAttribArray(position);
+    api_.glDisableVertexAttribArray(lie);
     api_.glDepthMask(GL_FALSE);
 }
 
@@ -600,6 +681,7 @@ void SceneRenderer::DrawBatches(const view3d::Scene& scene, bool lying) {
                 api_.glBlendFunc(GL_ONE, GL_ZERO);
                 const float shift = scene.ripple_scale / view3d::ripple_step;
                 api_.glUniform2f(api_.glGetUniformLocation(program, "u_shift"), shift / static_cast<float>(width_), -shift / static_cast<float>(height_));
+                api_.glUniform2f(api_.glGetUniformLocation(program, "u_turn"), scene.turn[0], scene.turn[1]);
             }
         }
         api_.glActiveTexture(GL_TEXTURE0);
@@ -796,7 +878,7 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
     SetLamps(id, scene);
     api_.glUniform4f(uniform("u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
     api_.glUniform3fv(uniform("u_sun"), 1, scene.sun);
-    api_.glUniform3fv(uniform("u_eye"), 1, scene.eye);
+    SetDaylight(id, scene, 5);
     api_.glUniform1f(uniform("u_shadow_side"), static_cast<float>(view3d::shadow_side));
     api_.glActiveTexture(GL_TEXTURE3);
     api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
@@ -832,6 +914,21 @@ void SceneRenderer::DrawModels(const view3d::Scene& scene) {
     api_.glDisable(GL_BLEND);
     api_.glDepthMask(GL_FALSE);
     api_.glActiveTexture(GL_TEXTURE0);
+}
+
+// The program is in use.
+void SceneRenderer::SetDaylight(unsigned program, const view3d::Scene& scene, int unit) {
+    const auto uniform = [&](const char* name) { return api_.glGetUniformLocation(program, name); };
+    const auto& air = scene.air;
+    api_.glUniform3fv(uniform("u_sunshine"), 1, air.sunshine);
+    api_.glUniform3fv(uniform("u_sky"), 1, air.sky);
+    api_.glUniform3fv(uniform("u_earth"), 1, air.earth);
+    api_.glUniform4f(uniform("u_haze"), air.haze[0], air.haze[1], air.haze[2], air.haze[3]);
+    api_.glUniform4f(uniform("u_drift"), scene.drift[0], scene.drift[1], scene.drift[2], scene.drift[3]);
+    api_.glUniform1f(uniform("u_far"), scene.far);
+    api_.glUniform3fv(uniform("u_eye"), 1, scene.eye);
+    api_.glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+    api_.glBindTexture(GL_TEXTURE_2D, air_);
 }
 
 // The program is in use.
@@ -871,6 +968,7 @@ void SceneRenderer::DrawPuffs(const view3d::Scene& scene) {
     const auto id = puff_.id;
     api_.glUseProgram(id);
     api_.glUniformMatrix4fv(api_.glGetUniformLocation(id, "u_matrix"), 1, GL_FALSE, scene.matrix);
+    api_.glUniform3fv(api_.glGetUniformLocation(id, "u_sun_here"), 1, scene.sun_here);
     api_.glUniform4f(api_.glGetUniformLocation(id, "u_fog_place"), scene.fog_x, scene.fog_y, scene.fog_w, scene.fog_h);
     api_.glActiveTexture(GL_TEXTURE1);
     api_.glBindTexture(GL_TEXTURE_2D, fog_texture_);
